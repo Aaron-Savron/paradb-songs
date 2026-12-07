@@ -105,6 +105,28 @@
         </aside>
       </main>
 
+      <dialog id="folder-dialog" class="folder-dialog">
+        <h3>Songs folder</h3>
+        <p>
+          Paradiddle loads maps from this folder. Point it at a Quest mount, another drive or any
+          folder you like.
+        </p>
+        <input
+          id="folder-input"
+          type="text"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="C:\Users\You\Documents\Paradiddle\Songs"
+        />
+        <p id="folder-error" class="form-error" hidden></p>
+        <div class="dialog-actions">
+          <button type="button" id="browse-folder" class="btn ghost">Browse…</button>
+          <span class="spacer"></span>
+          <button type="button" id="cancel-folder" class="btn ghost">Cancel</button>
+          <button type="button" id="save-folder" class="btn primary">Use this folder</button>
+        </div>
+      </dialog>
+
       <div id="toast" class="toast" hidden></div>
     </div>
 

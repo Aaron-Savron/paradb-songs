@@ -35,7 +35,19 @@ function createWindow() {
   });
 }
 
-app.whenReady().then(() => {
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+
+if (!hasSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  });
+
+  app.whenReady().then(() => {
   if (process.platform === 'win32') {
     app.setAppUserModelId('com.aaronsavron.paradbsongs');
   }
@@ -56,6 +68,8 @@ app.whenReady().then(() => {
   }));
 
   ipcMain.handle('settings:choose-songs-dir', async () => {
+    if (!mainWindow) return null;
+    mainWindow.focus();
     const result = await dialog.showOpenDialog(mainWindow, {
       title: 'Choose your Paradiddle Songs folder',
       defaultPath: settings.songsDir,
@@ -66,6 +80,22 @@ app.whenReady().then(() => {
     settings.songsDir = result.filePaths[0];
     saveSettings(settings);
     return settings.songsDir;
+  });
+
+  ipcMain.handle('settings:set-songs-dir', async (_event, value) => {
+    const input = typeof value === 'string' ? value.trim() : '';
+    if (!input) return { error: 'Enter a folder path.' };
+
+    const target = path.resolve(input);
+    try {
+      await fs.promises.mkdir(target, { recursive: true });
+    } catch (error) {
+      return { error: `Could not use that folder: ${error.message}` };
+    }
+
+    settings.songsDir = target;
+    saveSettings(settings);
+    return { songsDir: target };
   });
 
   ipcMain.handle('settings:open-songs-dir', async () => {
@@ -102,8 +132,9 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
-});
+  });
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
-});
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+}

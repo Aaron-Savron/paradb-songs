@@ -38,7 +38,8 @@ Requires Node.js 20+.
 ## Use
 
 1. Check the **Songs folder** shown in the top right. On first launch it points at
-   `Documents/Paradiddle/Songs`; use **Change** to point at a Quest mount or another drive.
+   `Documents/Paradiddle/Songs`; use **Change** to paste a path or pick one — handy for a Quest
+   mount or another drive.
 2. Search for something, then tick songs.
 3. Press **Download**.
 

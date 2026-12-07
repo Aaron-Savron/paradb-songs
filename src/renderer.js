@@ -44,6 +44,9 @@ const queueSummaryEl = $('queue-summary');
 const queueTotalEl = $('queue-total');
 const songsDirEl = $('songs-dir');
 const toastEl = $('toast');
+const folderDialog = $('folder-dialog');
+const folderInput = $('folder-input');
+const folderError = $('folder-error');
 
 /* ---------------- formatting ---------------- */
 
@@ -541,12 +544,52 @@ function renderFolder() {
   songsDirEl.title = state.songsDir;
 }
 
-async function changeFolder() {
-  const folder = await api.chooseSongsDir();
-  if (folder) {
-    state.songsDir = folder;
+function showFolderError(message) {
+  folderError.textContent = message;
+  folderError.hidden = false;
+}
+
+function openFolderDialog() {
+  folderInput.value = state.songsDir;
+  folderError.hidden = true;
+  folderDialog.showModal();
+  folderInput.focus();
+  folderInput.select();
+}
+
+async function browseFolder() {
+  folderError.hidden = true;
+  try {
+    const folder = await api.chooseSongsDir();
+    if (!folder) return;
+    folderInput.value = folder;
+    folderInput.focus();
+  } catch (error) {
+    showFolderError(
+      error?.message || 'The folder picker could not open. Type the path above instead.'
+    );
+  }
+}
+
+async function saveFolder() {
+  const value = folderInput.value.trim();
+  if (!value) {
+    showFolderError('Enter a folder path.');
+    return;
+  }
+
+  try {
+    const result = await api.setSongsDir(value);
+    if (!result || result.error) {
+      showFolderError(result?.error || 'Could not use that folder.');
+      return;
+    }
+    state.songsDir = result.songsDir;
     renderFolder();
+    folderDialog.close();
     toast('Songs folder updated.');
+  } catch (error) {
+    showFolderError(error?.message || 'Could not use that folder.');
   }
 }
 
@@ -593,7 +636,16 @@ function bindEvents() {
   });
 
   stopEl.addEventListener('click', stopDownloads);
-  $('change-folder').addEventListener('click', changeFolder);
+  $('change-folder').addEventListener('click', openFolderDialog);
+  $('browse-folder').addEventListener('click', browseFolder);
+  $('cancel-folder').addEventListener('click', () => folderDialog.close());
+  $('save-folder').addEventListener('click', saveFolder);
+  folderInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      saveFolder();
+    }
+  });
   $('open-folder').addEventListener('click', openFolder);
 
   document.addEventListener('keydown', (event) => {

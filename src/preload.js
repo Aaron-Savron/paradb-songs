@@ -11,6 +11,7 @@ function subscribe(channel, callback) {
 contextBridge.exposeInMainWorld('paradb', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   chooseSongsDir: () => ipcRenderer.invoke('settings:choose-songs-dir'),
+  setSongsDir: (value) => ipcRenderer.invoke('settings:set-songs-dir', value),
   openSongsDir: () => ipcRenderer.invoke('settings:open-songs-dir'),
   searchMaps: (args) => ipcRenderer.invoke('maps:search', args),
   fetchAllMatching: (args) => ipcRenderer.invoke('maps:all', args),
