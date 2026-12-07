@@ -35,32 +35,7 @@ function createWindow() {
   });
 }
 
-const hasSingleInstanceLock = app.requestSingleInstanceLock();
-
-if (!hasSingleInstanceLock) {
-  app.quit();
-} else {
-  app.on('second-instance', () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
-  });
-
-  app.whenReady().then(() => {
-  if (process.platform === 'win32') {
-    app.setAppUserModelId('com.aaronsavron.paradbsongs');
-  }
-
-  settings = loadSettings();
-  queue = new DownloadQueue();
-  queue.on('progress', (item) => {
-    if (mainWindow) mainWindow.webContents.send('downloads:progress', item);
-  });
-  queue.on('done', (summary) => {
-    if (mainWindow) mainWindow.webContents.send('downloads:done', summary);
-  });
-
+function registerIpc() {
   ipcMain.handle('settings:get', () => ({
     songsDir: settings.songsDir,
     defaultSongsDir: defaultSongsDir(),
@@ -126,12 +101,40 @@ if (!hasSingleInstanceLock) {
   });
 
   ipcMain.handle('downloads:cancel', () => queue.cancel());
+}
 
-  createWindow();
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+if (!hasSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
   });
+
+  app.whenReady().then(() => {
+    if (process.platform === 'win32') {
+      app.setAppUserModelId('com.aaronsavron.paradbsongs');
+    }
+
+    settings = loadSettings();
+    queue = new DownloadQueue();
+    queue.on('progress', (item) => {
+      if (mainWindow) mainWindow.webContents.send('downloads:progress', item);
+    });
+    queue.on('done', (summary) => {
+      if (mainWindow) mainWindow.webContents.send('downloads:done', summary);
+    });
+
+    registerIpc();
+    createWindow();
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
   });
 
   app.on('window-all-closed', () => {
