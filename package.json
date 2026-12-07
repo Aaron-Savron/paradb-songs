@@ -1,0 +1,54 @@
+{
+  "name": "paradb-songs",
+  "productName": "ParaDB Songs",
+  "version": "1.0.0",
+  "description": "Browse ParaDB and bulk-download custom songs straight into your Paradiddle Songs folder.",
+  "main": "src/main.js",
+  "license": "MIT",
+  "author": "Aaron Savron",
+  "homepage": "https://github.com/Aaron-Savron/paradb-songs",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Aaron-Savron/paradb-songs.git"
+  },
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder",
+    "dist:dir": "electron-builder --dir"
+  },
+  "dependencies": {
+    "unzipper": "^0.12.5"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.aaronsavron.paradbsongs",
+    "productName": "ParaDB Songs",
+    "copyright": "Copyright © 2026 Aaron Savron",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.utilities"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Utility"
+    },
+    "publish": {
+      "provider": "github",
+      "releaseType": "release"
+    }
+  }
+}
