@@ -1,7 +1,7 @@
 {
   "name": "paradb-songs",
   "productName": "ParaDB Songs",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Browse ParaDB and Paracomms and download custom songs straight into your Paradiddle Songs folder.",
   "main": "src/main.js",
   "license": "MIT",
