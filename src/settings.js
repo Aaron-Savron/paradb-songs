@@ -42,6 +42,7 @@ function clean(raw) {
           title: String(song.title || '').slice(0, 300),
           artist: String(song.artist || '').slice(0, 300),
           thumb: typeof song.thumb === 'string' ? song.thumb.slice(0, 500) : null,
+          size: Number.isFinite(song.size) ? song.size : null,
         }))
     : [];
 

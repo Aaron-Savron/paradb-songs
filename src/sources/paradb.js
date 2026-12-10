@@ -18,6 +18,15 @@ function coverUrl(map) {
   return `${BASE}/covers/${encodeURIComponent(map.id)}/${file}`;
 }
 
+const DIFFICULTY_ORDER = ['Easy', 'Medium', 'Hard', 'Expert'];
+
+// ParaDB returns difficulties alphabetically; players read them easiest first.
+function byDifficulty(a, b) {
+  const ia = DIFFICULTY_ORDER.indexOf(a);
+  const ib = DIFFICULTY_ORDER.indexOf(b);
+  return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+}
+
 function toSong(map) {
   const cover = coverUrl(map);
   const author = String(map.author ?? '').trim();
@@ -35,7 +44,8 @@ function toSong(map) {
     genres: [],
     difficulties: (map.difficulties || [])
       .map((d) => d.difficultyName || (d.difficulty != null ? String(d.difficulty) : null))
-      .filter(Boolean),
+      .filter(Boolean)
+      .sort(byDifficulty),
     length: null,
     downloads: map.downloadCount ?? 0,
     favorites: map.favorites ?? 0,

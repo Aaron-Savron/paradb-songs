@@ -11,9 +11,13 @@ const resultCount = $('#result-count');
 const addPage = $('#add-page');
 const addAll = $('#add-all');
 const hideInstalled = $('#hide-installed');
+const moreNote = $('#results-more');
+
+const SKELETON_ROWS = 9;
 
 const view = {
   songs: [],
+  byKey: new Map(),
   rows: new Map(),
   total: 0,
   loading: false,
@@ -21,6 +25,7 @@ const view = {
   token: 0,
   bulk: false,
   open: null,
+  openButton: null,
 };
 
 /* ---------- toolbar ---------- */
@@ -58,7 +63,7 @@ function renderFilters() {
 
   const select = $('#difficulty');
   select.replaceChildren(
-    el('option', { value: '', text: 'Any' }),
+    el('option', { value: '', text: 'Any difficulty' }),
     ...filter.options.map((name) => el('option', { value: name, text: name }))
   );
   select.value = state.filters.difficulty || '';
@@ -72,23 +77,36 @@ function setSource(id) {
   renderSourceSwitch();
   renderSort();
   renderFilters();
+  renderColumns();
   reload();
 }
 
+// ParaDB has no song lengths, so that column shows favorites there instead.
+function showsLength() {
+  return state.source !== 'paradb';
+}
+
+function renderColumns() {
+  $('#col-extra').textContent = showsLength() ? 'Length' : 'Favorites';
+}
+
 function renderCount() {
-  if (view.loading && view.songs.length === 0) {
-    resultCount.textContent = 'Loading…';
+  if (view.bulk) {
+    resultCount.textContent = 'Collecting every result';
+  } else if (view.loading && view.songs.length === 0) {
+    resultCount.textContent = 'Loading';
   } else if (view.total === 0) {
-    resultCount.textContent = '';
+    resultCount.textContent = 'Song';
   } else {
     resultCount.textContent = plural(view.total, 'song');
   }
 }
 
 function renderBulkButtons() {
-  addAll.textContent = view.bulk ? 'Cancel' : 'Add all results';
+  addAll.textContent = view.bulk ? 'Cancel' : view.total ? `Add all ${count(view.total)}` : 'Add all';
   addAll.disabled = state.running || (view.total === 0 && !view.bulk);
   addPage.disabled = state.running || view.bulk || view.songs.length === 0;
+  addPage.title = `Queue the ${plural(view.songs.length, 'song')} loaded so far`;
 }
 
 /* ---------- rows ---------- */
@@ -101,9 +119,14 @@ function keyButton(song) {
     title: 'Add to queue',
     onclick: (event) => {
       event.stopPropagation();
-      toggleQueued(song);
+      queueFromRow(song);
     },
   });
+}
+
+function queueFromRow(song) {
+  if (isInstalled(song)) toast(`You already have "${song.title}".`);
+  else toggleQueued(song);
 }
 
 function buildRow(song) {
@@ -142,7 +165,10 @@ function buildRow(song) {
     name,
     el('span', { class: 'cell-charter', text: song.charter || '' }),
     el('span', { class: 'cell-diff' }, difficultyMeter(song.difficulties)),
-    el('span', { class: 'cell-num cell-len', text: duration(song.length) }),
+    el('span', {
+      class: 'cell-num cell-len',
+      text: showsLength() ? duration(song.length) : song.favorites ? compact(song.favorites) : '',
+    }),
     el('span', { class: 'cell-num cell-dl', title: `${count(song.downloads)} downloads`, text: compact(song.downloads) }),
     el('span', { class: 'cell-key' }, keyButton(song), el('span', { class: 'installed-mark', text: 'Installed' }))
   );
@@ -157,7 +183,7 @@ function buildRow(song) {
     if (event.target !== row) return;
     if (event.key === ' ') {
       event.preventDefault();
-      toggleQueued(song);
+      queueFromRow(song);
     } else if (event.key === 'Enter') {
       event.preventDefault();
       toggleDetails(song);
@@ -185,7 +211,18 @@ export function syncRow(song) {
 
 function syncAllRows() {
   for (const song of view.songs) syncRow(song);
+  refreshOpenDetails();
   maybeEmpty();
+}
+
+// A song can become installed (or get deleted) while its panel is open.
+function refreshOpenDetails() {
+  const song = view.open && view.byKey.get(view.open);
+  const panel = view.rows.get(view.open)?.nextElementSibling;
+  if (!song || !panel?.classList.contains('details')) return;
+  const fresh = renderDetails(song);
+  fresh.classList.add('is-open');
+  panel.replaceWith(fresh);
 }
 
 /* ---------- details ---------- */
@@ -211,6 +248,17 @@ function fetchDescription(song) {
   return detailRequests.get(song.key);
 }
 
+function closeDetails() {
+  if (!view.open) return;
+  const row = view.rows.get(view.open);
+  row?.classList.remove('is-open');
+  const panel = row?.nextElementSibling;
+  if (panel?.classList.contains('details')) closePanel(panel);
+  view.open = null;
+  view.openButton = null;
+  return row;
+}
+
 function closePanel(panel) {
   panel.classList.remove('is-open');
   panel.addEventListener('transitionend', () => panel.remove(), { once: true });
@@ -223,13 +271,7 @@ function toggleDetails(song) {
   if (!row) return;
 
   const wasOpen = view.open === song.key;
-  if (view.open) {
-    const openRow = view.rows.get(view.open);
-    openRow?.classList.remove('is-open');
-    const panel = openRow?.nextElementSibling;
-    if (panel?.classList.contains('details')) closePanel(panel);
-    view.open = null;
-  }
+  closeDetails();
   if (wasOpen) return;
 
   view.open = song.key;
@@ -283,11 +325,9 @@ function renderDetails(song) {
     type: 'button',
     class: 'button button-primary',
     text: isQueued(song.key) ? 'Remove from queue' : 'Add to queue',
-    onclick: () => {
-      toggleQueued(song);
-      queueButton.textContent = isQueued(song.key) ? 'Remove from queue' : 'Add to queue';
-    },
+    onclick: () => toggleQueued(song),
   });
+  view.openButton = installed ? null : queueButton;
 
   // The row thumbnail is already cached, so show it at once and let the
   // full-size cover fade in over it.
@@ -349,7 +389,12 @@ function renderDetails(song) {
             'dl',
             { class: 'facts' },
             facts.map(([label, value]) =>
-              el('div', { class: 'fact' }, el('dt', { text: label }), el('dd', { text: String(value), title: String(value) }))
+              el(
+                'div',
+                { class: String(value).length > 16 ? 'fact fact-wide' : 'fact' },
+                el('dt', { text: label }),
+                el('dd', { text: String(value), title: String(value) })
+              )
             )
           ),
           notes
@@ -388,9 +433,29 @@ function maybeEmpty() {
   }
 }
 
+function skeletonRow() {
+  return el(
+    'div',
+    { class: 'row skeleton', 'aria-hidden': 'true' },
+    el('span', { class: 'cover' }),
+    el('span', { class: 'song' }, el('span', { class: 'bone bone-title' }), el('span', { class: 'bone bone-artist' })),
+    el('span', { class: 'bone bone-cell cell-charter' })
+  );
+}
+
+function renderMore() {
+  const loadingMore = view.loading && view.songs.length > 0;
+  const reachedEnd = view.done && !view.loading && view.songs.length > 25;
+  moreNote.hidden = !loadingMore && !reachedEnd;
+  moreNote.classList.toggle('is-loading', loadingMore);
+  moreNote.textContent = loadingMore ? 'Loading more' : reachedEnd ? `That's all ${count(view.songs.length)}.` : '';
+}
+
 export async function reload() {
   view.token += 1;
   view.songs = [];
+  view.byKey.clear();
+  view.openButton = null;
   view.rows.clear();
   view.total = 0;
   view.done = false;
@@ -407,10 +472,12 @@ async function loadMore() {
   const token = view.token;
   view.loading = true;
   if (view.songs.length === 0) {
-    showState('Loading songs…', null, false);
-    stateBox.classList.add('is-loading');
+    stateBox.hidden = true;
+    stateBox.replaceChildren();
+    rowsBox.replaceChildren(...Array.from({ length: SKELETON_ROWS }, skeletonRow));
   }
   renderCount();
+  renderMore();
 
   try {
     const page = await api.search({
@@ -422,7 +489,9 @@ async function loadMore() {
     });
     if (token !== view.token) return;
 
-    const fresh = page.songs.filter((song) => !view.rows.has(song.key));
+    const fresh = page.songs.filter((song) => !view.byKey.has(song.key));
+    if (view.songs.length === 0) rowsBox.replaceChildren();
+    for (const song of fresh) view.byKey.set(song.key, song);
     view.songs.push(...fresh);
     view.total = page.total;
     view.done = page.songs.length === 0 || view.songs.length >= page.total;
@@ -431,6 +500,7 @@ async function loadMore() {
     if (token !== view.token) return;
     view.done = true;
     if (view.songs.length === 0) {
+      rowsBox.replaceChildren();
       showState(`Couldn't load songs from ${currentSource().name}.`, cleanError(error), true);
     } else {
       toast(cleanError(error), { tone: 'error' });
@@ -438,8 +508,8 @@ async function loadMore() {
   } finally {
     if (token === view.token) {
       view.loading = false;
-      stateBox.classList.remove('is-loading');
       renderCount();
+      renderMore();
       renderBulkButtons();
       if (stateBox.querySelector('.button') == null) maybeEmpty();
       fillViewport();
@@ -490,8 +560,7 @@ async function addEveryResult() {
 
   view.bulk = true;
   renderBulkButtons();
-  addAll.textContent = 'Cancel';
-  resultCount.textContent = 'Collecting every result…';
+  renderCount();
 
   try {
     const result = await api.searchAll({
@@ -537,6 +606,7 @@ export function initBrowse() {
   renderSourceSwitch();
   renderSort();
   renderFilters();
+  renderColumns();
   hideInstalled.checked = state.hideInstalled;
 
   sortSelect.addEventListener('change', () => {
@@ -561,7 +631,12 @@ export function initBrowse() {
   addAll.addEventListener('click', addEveryResult);
 
   results.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && view.open) {
+      closeDetails()?.focus();
+      return;
+    }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    if (event.target.closest('.details')) return;
     const rows = [...rowsBox.querySelectorAll('.row:not([hidden])')];
     const index = rows.indexOf(document.activeElement);
     const next = rows[index + (event.key === 'ArrowDown' ? 1 : -1)] || (index === -1 ? rows[0] : null);
@@ -577,9 +652,12 @@ export function initBrowse() {
   }).observe($('#sentinel'));
 
   on('queue-changed', (keys) => {
-    for (const key of keys || view.rows.keys()) {
-      const song = view.songs.find((s) => s.key === key);
+    for (const key of keys) {
+      const song = view.byKey.get(key);
       if (song) syncRow(song);
+    }
+    if (view.openButton && view.open) {
+      view.openButton.textContent = isQueued(view.open) ? 'Remove from queue' : 'Add to queue';
     }
     renderBulkButtons();
   });

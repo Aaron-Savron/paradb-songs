@@ -21,11 +21,19 @@ function setView(name) {
   $('#installed').hidden = name !== 'installed';
 
   search.value = queries[name];
+  renderSearchClear();
   search.placeholder = name === 'browse' ? 'Search songs, artists or charters' : 'Filter installed songs';
   if (name !== 'browse') stopPreview();
 }
 
+function renderSearchClear() {
+  const has = search.value !== '';
+  $('#search-clear').hidden = !has;
+  $('#search-hint').hidden = has;
+}
+
 function onSearchInput() {
+  renderSearchClear();
   if (state.view === 'browse') setQuery(search.value);
   else setInstalledFilter(search.value);
 }
@@ -37,8 +45,24 @@ function bindGlobalKeys() {
       event.preventDefault();
       search.focus();
       search.select();
+    } else if (event.ctrlKey && (event.key === '1' || event.key === '2')) {
+      event.preventDefault();
+      setView(event.key === '1' ? 'browse' : 'installed');
     }
   });
+
+  $('#search-clear').addEventListener('click', () => {
+    search.value = '';
+    onSearchInput();
+    search.focus();
+  });
+
+  // Clicking the dimmed area around a dialog closes it, like pressing Esc.
+  for (const dialog of document.querySelectorAll('dialog')) {
+    dialog.addEventListener('mousedown', (event) => {
+      if (event.target === dialog) dialog.close('cancel');
+    });
+  }
 
   search.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && search.value) {

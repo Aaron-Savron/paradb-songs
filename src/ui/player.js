@@ -30,6 +30,7 @@ export function stopPreview() {
   audio.removeAttribute('src');
   audio.load();
   setPlaying(current.button, false);
+  current.button?.style.removeProperty('--played');
   current = null;
 }
 
@@ -42,5 +43,10 @@ export function adoptButton(key, button) {
   }
 }
 
+// Drives the thin progress line under the cover of the song that's playing.
+audio.addEventListener('timeupdate', () => {
+  if (!current?.button || !audio.duration) return;
+  current.button.style.setProperty('--played', `${(audio.currentTime / audio.duration) * 100}%`);
+});
 audio.addEventListener('ended', stopPreview);
 audio.addEventListener('error', stopPreview);

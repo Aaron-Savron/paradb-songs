@@ -74,6 +74,10 @@ export function toast(message, { tone, action } = {}) {
   }
   box.dataset.tone = tone || '';
   box.hidden = false;
+  // Restart the entrance animation when one toast replaces another.
+  box.style.animation = 'none';
+  void box.offsetWidth;
+  box.style.animation = '';
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (box.hidden = true), action ? 8000 : 4500);
 }
@@ -97,6 +101,7 @@ export function cover(url, { size = 'small', playable = false } = {}) {
   const box = el('span', { class: `cover cover-${size}`, 'aria-hidden': 'true' });
   if (url) {
     const img = el('img', { src: url, alt: '', loading: 'lazy', decoding: 'async', draggable: 'false' });
+    img.addEventListener('load', () => img.classList.add('is-loaded'), { once: true });
     img.addEventListener('error', () => img.remove(), { once: true });
     box.append(img);
   }

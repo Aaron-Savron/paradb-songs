@@ -4,6 +4,7 @@ import { api, state, emit, savePrefs } from './store.js';
 const list = $('#queue-list');
 const empty = $('#queue-empty');
 const countLabel = $('#queue-count');
+const sizeLabel = $('#queue-size');
 const clearButton = $('#clear-queue');
 const downloadButton = $('#download');
 const stopButton = $('#stop');
@@ -13,9 +14,13 @@ const overall = $('#overall');
 const rows = new Map();
 let batch = [];
 
+// Past this many changes at once, skip the per-item animation.
+const ANIMATE_UP_TO = 4;
+const SETTLED = ['done', 'skipped', 'error', 'cancelled'];
+
 const STATUS_TEXT = {
   queued: 'Waiting',
-  downloading: 'Downloading',
+  downloading: 'Starting',
   extracting: 'Unpacking',
   done: 'Added',
   skipped: 'Already installed',
@@ -26,38 +31,74 @@ const STATUS_TEXT = {
 /* ---------- queue contents ---------- */
 
 export function addToQueue(songs) {
-  const have = new Set(state.queue.map((song) => song.key));
   const added = [];
   for (const song of songs) {
-    if (have.has(song.key)) continue;
-    have.add(song.key);
-    added.push({ key: song.key, title: song.title, artist: song.artist, thumb: song.thumb || null });
+    if (state.queuedKeys.has(song.key)) continue;
+    state.queuedKeys.add(song.key);
+    added.push({
+      key: song.key,
+      title: song.title,
+      artist: song.artist,
+      thumb: song.thumb || null,
+      size: song.size || null,
+    });
   }
   if (added.length === 0) return 0;
+
   state.queue.push(...added);
+  const animate = added.length <= ANIMATE_UP_TO;
+  const items = added.map(buildItem);
+  if (animate) for (const item of items) item.classList.add('is-new');
+  list.append(...items);
+  if (animate) items.at(-1).scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+
   changed(added.map((song) => song.key));
   return added.length;
 }
 
 export function removeFromQueue(keys) {
-  const drop = new Set(keys);
+  const drop = new Set(keys.filter((key) => state.queuedKeys.has(key)));
+  if (drop.size === 0) return;
+
   state.queue = state.queue.filter((song) => !drop.has(song.key));
-  for (const key of drop) state.progress.delete(key);
+  const animate = drop.size <= ANIMATE_UP_TO;
+  for (const key of drop) {
+    state.queuedKeys.delete(key);
+    state.progress.delete(key);
+    const item = rows.get(key)?.item;
+    rows.delete(key);
+    if (!item) continue;
+    if (animate) {
+      item.classList.add('is-leaving');
+      setTimeout(() => item.remove(), 170);
+    } else {
+      item.remove();
+    }
+  }
   changed([...drop]);
 }
 
 export function toggleQueued(song) {
   if (state.running) {
-    toast('Wait for the downloads to finish, or stop them, before changing the queue.');
+    toast('Downloads are running. Stop them first to change the queue.');
     return;
   }
-  if (state.queue.some((queued) => queued.key === song.key)) removeFromQueue([song.key]);
+  if (state.queuedKeys.has(song.key)) removeFromQueue([song.key]);
   else addToQueue([song]);
+}
+
+function clearQueue() {
+  const before = state.queue.slice();
+  removeFromQueue(before.map((song) => song.key));
+  toast(`Cleared ${plural(before.length, 'song')} from the queue.`, {
+    action: { label: 'Undo', run: () => addToQueue(before) },
+  });
 }
 
 function changed(keys) {
   savePrefs();
-  render();
+  renderHead();
+  renderControls();
   emit('queue-changed', keys);
 }
 
@@ -99,6 +140,7 @@ function paint(key) {
   const status = progress?.status || 'idle';
   refs.item.dataset.status = status;
   refs.remove.disabled = state.running;
+  refs.status.title = '';
 
   let text = STATUS_TEXT[status] || '';
   if (status === 'downloading' && progress.total > 0) {
@@ -106,7 +148,7 @@ function paint(key) {
     refs.item.style.setProperty('--progress', `${pct}%`);
     text = `${pct}%`;
     refs.status.title = `${bytes(progress.received)} of ${bytes(progress.total)}`;
-  } else if (status === 'extracting' || status === 'done' || status === 'skipped') {
+  } else if (status === 'extracting') {
     refs.item.style.setProperty('--progress', '100%');
   } else {
     refs.item.style.removeProperty('--progress');
@@ -115,17 +157,30 @@ function paint(key) {
   refs.status.textContent = text;
 }
 
-export function render() {
+function renderHead() {
   const total = state.queue.length;
   empty.hidden = total > 0;
   list.hidden = total === 0;
-  countLabel.textContent = total ? String(total) : '';
   clearButton.hidden = total === 0 || state.running;
 
-  list.replaceChildren();
+  const text = total ? String(total) : '';
+  if (countLabel.textContent !== text) {
+    countLabel.textContent = text;
+    countLabel.classList.remove('bump');
+    void countLabel.offsetWidth;
+    countLabel.classList.add('bump');
+  }
+
+  // ParaDB doesn't publish file sizes, so only show a total when it's real.
+  const known = total > 0 && state.queue.every((song) => song.size > 0);
+  sizeLabel.hidden = !known || state.running;
+  if (known) sizeLabel.textContent = `${bytes(state.queue.reduce((sum, song) => sum + song.size, 0))} to download`;
+}
+
+function renderAll() {
   rows.clear();
-  // A few thousand rows is fine for the DOM; previews are lazy-loaded.
-  list.append(...state.queue.map(buildItem));
+  list.replaceChildren(...state.queue.map(buildItem));
+  renderHead();
   renderControls();
 }
 
@@ -140,11 +195,10 @@ function renderControls() {
   const todo = pending().length;
   stopButton.hidden = !state.running;
   downloadButton.disabled = state.running || todo === 0;
+  downloadButton.classList.toggle('is-busy', state.running);
   if (state.running) {
-    const settled = batch.filter((key) =>
-      ['done', 'skipped', 'error', 'cancelled'].includes(state.progress.get(key)?.status)
-    ).length;
-    downloadButton.textContent = batch.length ? `${settled} of ${batch.length} done` : 'Downloading…';
+    const settled = batch.filter((key) => SETTLED.includes(state.progress.get(key)?.status)).length;
+    downloadButton.textContent = batch.length ? `${settled} of ${batch.length} done` : 'Downloading';
   } else {
     downloadButton.textContent = todo ? `Download ${plural(todo, 'song')}` : 'Download';
   }
@@ -175,14 +229,15 @@ async function startDownload(songs) {
     await api.download({ songs: songs.map(({ key, title }) => ({ key, title })), replace: state.replace });
   } catch (error) {
     setRunning(false);
+    overall.hidden = true;
     toast(`Couldn't start downloading: ${error.message}`, { tone: 'error' });
   }
 }
 
 function setRunning(running) {
   state.running = running;
-  clearButton.hidden = running || state.queue.length === 0;
   for (const key of rows.keys()) paint(key);
+  renderHead();
   renderControls();
   emit('running-changed', running);
 }
@@ -194,9 +249,15 @@ function setOverall({ fraction, speed }) {
 }
 
 function onProgress(item) {
+  const before = state.progress.get(item.key)?.status;
   state.progress.set(item.key, item);
   paint(item.key);
-  if (['done', 'skipped', 'error', 'cancelled'].includes(item.status)) renderControls();
+
+  // Follow the song that just started, unless the user is reading the list.
+  if (item.status === 'downloading' && before !== 'downloading' && !list.matches(':hover')) {
+    rows.get(item.key)?.item.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  if (SETTLED.includes(item.status)) renderControls();
 }
 
 function onDone(summary) {
@@ -207,7 +268,15 @@ function onDone(summary) {
   const finished = state.queue
     .filter((song) => ['done', 'skipped'].includes(state.progress.get(song.key)?.status))
     .map((song) => song.key);
-  if (finished.length) removeFromQueue(finished);
+  removeFromQueue(finished);
+  // Songs that never started go back to plain "queued".
+  for (const song of state.queue) {
+    if (state.progress.get(song.key)?.status === 'cancelled') {
+      state.progress.delete(song.key);
+      paint(song.key);
+    }
+  }
+  list.scrollTop = 0;
 
   emit('library-dirty');
 
@@ -220,6 +289,8 @@ function onDone(summary) {
 
   if (summary.failed) {
     toast(message, { tone: 'error', action: { label: 'Retry failed', run: retryFailed } });
+  } else if (summary.done && !summary.cancelled) {
+    toast(`${message} Restart Paradiddle to play ${summary.done === 1 ? 'it' : 'them'}.`);
   } else {
     toast(message);
   }
@@ -324,8 +395,9 @@ async function findAutomatically() {
 export function initQueue({ folder: info, downloads }) {
   replaceBox.checked = state.replace;
   folder = info;
+  state.queuedKeys = new Set(state.queue.map((song) => song.key));
   renderFolder();
-  render();
+  renderAll();
 
   // The window can be reopened (macOS) while a batch is still running.
   if (downloads?.running) {
@@ -338,7 +410,7 @@ export function initQueue({ folder: info, downloads }) {
     stopButton.disabled = true;
     api.stop().finally(() => (stopButton.disabled = false));
   });
-  clearButton.addEventListener('click', () => removeFromQueue(state.queue.map((song) => song.key)));
+  clearButton.addEventListener('click', clearQueue);
   replaceBox.addEventListener('change', () => {
     state.replace = replaceBox.checked;
     savePrefs();

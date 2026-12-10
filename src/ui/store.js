@@ -20,6 +20,7 @@ export const state = {
 
   // Queue, in the order songs were added.
   queue: [],
+  queuedKeys: new Set(),
   progress: new Map(),
   running: false,
   replace: false,
@@ -46,7 +47,7 @@ export function isInstalled(song) {
 }
 
 export function isQueued(key) {
-  return state.queue.some((song) => song.key === key);
+  return state.queuedKeys.has(key);
 }
 
 let saveTimer = 0;
@@ -59,7 +60,7 @@ export function savePrefs() {
         sorts: state.sorts,
         hideInstalled: state.hideInstalled,
         replace: state.replace,
-        queue: state.queue.map(({ key, title, artist, thumb }) => ({ key, title, artist, thumb })),
+        queue: state.queue.map(({ key, title, artist, thumb, size }) => ({ key, title, artist, thumb, size })),
       })
       .catch(() => {});
   }, 300);

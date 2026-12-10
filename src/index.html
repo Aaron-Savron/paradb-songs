@@ -26,7 +26,8 @@
       <label class="search">
         <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" /><path d="m13 13 4.5 4.5" /></svg>
         <input id="search" type="search" placeholder="Search songs, artists or charters" autocomplete="off" spellcheck="false" />
-        <kbd title="Press / to search">/</kbd>
+        <button id="search-clear" class="search-clear" type="button" aria-label="Clear search" title="Clear (Esc)" hidden></button>
+        <kbd id="search-hint" title="Press / to search">/</kbd>
       </label>
     </header>
 
@@ -36,15 +37,11 @@
           <div class="toolbar">
             <div id="source-switch" class="switch" role="radiogroup" aria-label="Song source"></div>
 
-            <label class="field">
-              <span class="field-label">Sort</span>
-              <select id="sort"></select>
-            </label>
+            <select id="sort" aria-label="Sort by" title="Sort by"></select>
 
-            <label id="difficulty-field" class="field" hidden>
-              <span class="field-label">Difficulty</span>
-              <select id="difficulty"></select>
-            </label>
+            <span id="difficulty-field" hidden>
+              <select id="difficulty" aria-label="Difficulty" title="Only show songs with this difficulty"></select>
+            </span>
 
             <label class="toggle">
               <input id="hide-installed" type="checkbox" />
@@ -53,17 +50,16 @@
             </label>
 
             <div class="toolbar-actions">
-              <span id="result-count" class="result-count"></span>
-              <button id="add-page" class="button" type="button">Add page</button>
-              <button id="add-all" class="button" type="button">Add all results</button>
+              <button id="add-page" class="button" type="button">Add shown</button>
+              <button id="add-all" class="button" type="button">Add all</button>
             </div>
           </div>
 
           <div class="columns" aria-hidden="true">
-            <span class="col-song">Song</span>
+            <span id="result-count" class="col-song">Song</span>
             <span class="col-charter">Charter</span>
             <span class="col-diff">Difficulty</span>
-            <span class="col-len">Length</span>
+            <span id="col-extra" class="col-len">Length</span>
             <span class="col-dl">Downloads</span>
             <span class="col-key"></span>
           </div>
@@ -71,6 +67,7 @@
           <div id="results" class="results" tabindex="-1">
             <div id="results-rows" role="list"></div>
             <div id="results-state" class="list-state" hidden></div>
+            <div id="results-more" class="results-more" hidden></div>
             <div id="sentinel" class="sentinel"></div>
           </div>
         </section>
@@ -119,8 +116,8 @@
 
         <ol id="queue-list" class="queue-list"></ol>
         <div id="queue-empty" class="queue-empty">
-          <p>Press a song's key to queue it.</p>
-          <p>Songs download into the folder above, unzipped and ready for Paradiddle.</p>
+          <p>Press a song's <span class="mini-key" aria-hidden="true"></span> key to queue it.</p>
+          <p>Queue as many as you want, then download them all at once. They land in Paradiddle unzipped and ready to play.</p>
         </div>
 
         <div class="rack-foot">
@@ -131,6 +128,7 @@
               <span id="overall-speed"></span>
             </div>
           </div>
+          <p id="queue-size" class="queue-size" hidden></p>
           <label class="toggle">
             <input id="replace" type="checkbox" />
             <span class="toggle-track" aria-hidden="true"></span>
