@@ -1,0 +1,318 @@
+import { $, el, plural, bytes, toast, cover } from './dom.js';
+import { api, state, emit, savePrefs } from './store.js';
+
+const list = $('#queue-list');
+const empty = $('#queue-empty');
+const countLabel = $('#queue-count');
+const clearButton = $('#clear-queue');
+const downloadButton = $('#download');
+const stopButton = $('#stop');
+const replaceBox = $('#replace');
+const overall = $('#overall');
+
+const rows = new Map();
+let batch = [];
+
+const STATUS_TEXT = {
+  queued: 'Waiting',
+  downloading: 'Downloading',
+  extracting: 'Unpacking',
+  done: 'Added',
+  skipped: 'Already installed',
+  error: 'Failed',
+  cancelled: 'Stopped',
+};
+
+/* ---------- queue contents ---------- */
+
+export function addToQueue(songs) {
+  const have = new Set(state.queue.map((song) => song.key));
+  const added = [];
+  for (const song of songs) {
+    if (have.has(song.key)) continue;
+    have.add(song.key);
+    added.push({ key: song.key, title: song.title, artist: song.artist, thumb: song.thumb || null });
+  }
+  if (added.length === 0) return 0;
+  state.queue.push(...added);
+  changed(added.map((song) => song.key));
+  return added.length;
+}
+
+export function removeFromQueue(keys) {
+  const drop = new Set(keys);
+  state.queue = state.queue.filter((song) => !drop.has(song.key));
+  for (const key of drop) state.progress.delete(key);
+  changed([...drop]);
+}
+
+export function toggleQueued(song) {
+  if (state.running) {
+    toast('Wait for the downloads to finish, or stop them, before changing the queue.');
+    return;
+  }
+  if (state.queue.some((queued) => queued.key === song.key)) removeFromQueue([song.key]);
+  else addToQueue([song]);
+}
+
+function changed(keys) {
+  savePrefs();
+  render();
+  emit('queue-changed', keys);
+}
+
+/* ---------- rendering ---------- */
+
+function buildItem(song) {
+  const status = el('span', { class: 'q-status' });
+  const remove = el('button', {
+    type: 'button',
+    class: 'q-remove',
+    'aria-label': `Remove ${song.title}`,
+    title: 'Remove',
+    onclick: () => !state.running && removeFromQueue([song.key]),
+  });
+  const item = el(
+    'li',
+    { class: 'q-item', dataset: { key: song.key } },
+    el('span', { class: 'led', 'aria-hidden': 'true' }),
+    cover(song.thumb),
+    el(
+      'span',
+      { class: 'q-text' },
+      el('span', { class: 'q-title', text: song.title }),
+      el('span', { class: 'q-artist', text: song.artist || 'Unknown artist' })
+    ),
+    status,
+    remove,
+    el('span', { class: 'q-bar', 'aria-hidden': 'true' })
+  );
+  rows.set(song.key, { item, status, remove });
+  paint(song.key);
+  return item;
+}
+
+function paint(key) {
+  const refs = rows.get(key);
+  if (!refs) return;
+  const progress = state.progress.get(key);
+  const status = progress?.status || 'idle';
+  refs.item.dataset.status = status;
+  refs.remove.disabled = state.running;
+
+  let text = STATUS_TEXT[status] || '';
+  if (status === 'downloading' && progress.total > 0) {
+    const pct = Math.round((progress.received / progress.total) * 100);
+    refs.item.style.setProperty('--progress', `${pct}%`);
+    text = `${pct}%`;
+    refs.status.title = `${bytes(progress.received)} of ${bytes(progress.total)}`;
+  } else if (status === 'extracting' || status === 'done' || status === 'skipped') {
+    refs.item.style.setProperty('--progress', '100%');
+  } else {
+    refs.item.style.removeProperty('--progress');
+  }
+  if (status === 'error') refs.status.title = progress.error || '';
+  refs.status.textContent = text;
+}
+
+export function render() {
+  const total = state.queue.length;
+  empty.hidden = total > 0;
+  list.hidden = total === 0;
+  countLabel.textContent = total ? String(total) : '';
+  clearButton.hidden = total === 0 || state.running;
+
+  list.replaceChildren();
+  rows.clear();
+  // A few thousand rows is fine for the DOM; previews are lazy-loaded.
+  list.append(...state.queue.map(buildItem));
+  renderControls();
+}
+
+function pending() {
+  return state.queue.filter((song) => {
+    const status = state.progress.get(song.key)?.status;
+    return status !== 'done' && status !== 'skipped';
+  });
+}
+
+function renderControls() {
+  const todo = pending().length;
+  stopButton.hidden = !state.running;
+  downloadButton.disabled = state.running || todo === 0;
+  if (state.running) {
+    const settled = batch.filter((key) =>
+      ['done', 'skipped', 'error', 'cancelled'].includes(state.progress.get(key)?.status)
+    ).length;
+    downloadButton.textContent = batch.length ? `${settled} of ${batch.length} done` : 'Downloading…';
+  } else {
+    downloadButton.textContent = todo ? `Download ${plural(todo, 'song')}` : 'Download';
+  }
+  replaceBox.disabled = state.running;
+}
+
+/* ---------- downloading ---------- */
+
+async function startDownload(songs) {
+  if (songs.length === 0 || state.running) return;
+
+  if (songs.length > 40) {
+    const ok = await confirmBox(
+      `Download ${plural(songs.length, 'song')}?`,
+      `Songs are usually 10–40 MB each, so this could take a while and use a few gigabytes in ${state.songsDir}.`,
+      'Download'
+    );
+    if (!ok) return;
+  }
+
+  batch = songs.map((song) => song.key);
+  for (const key of batch) state.progress.set(key, { key, status: 'queued' });
+  setRunning(true);
+  overall.hidden = false;
+  setOverall({ fraction: 0, speed: 0 });
+
+  try {
+    await api.download({ songs: songs.map(({ key, title }) => ({ key, title })), replace: state.replace });
+  } catch (error) {
+    setRunning(false);
+    toast(`Couldn't start downloading: ${error.message}`, { tone: 'error' });
+  }
+}
+
+function setRunning(running) {
+  state.running = running;
+  clearButton.hidden = running || state.queue.length === 0;
+  for (const key of rows.keys()) paint(key);
+  renderControls();
+  emit('running-changed', running);
+}
+
+function setOverall({ fraction, speed }) {
+  $('#overall-fill').style.width = `${Math.round(fraction * 100)}%`;
+  $('#overall-label').textContent = `${Math.round(fraction * 100)}%`;
+  $('#overall-speed').textContent = speed > 0 ? `${bytes(speed)}/s` : '';
+}
+
+function onProgress(item) {
+  state.progress.set(item.key, item);
+  paint(item.key);
+  if (['done', 'skipped', 'error', 'cancelled'].includes(item.status)) renderControls();
+}
+
+function onDone(summary) {
+  setRunning(false);
+  overall.hidden = true;
+
+  // Finished songs leave the queue; failures stay so they can be retried.
+  const finished = state.queue
+    .filter((song) => ['done', 'skipped'].includes(state.progress.get(song.key)?.status))
+    .map((song) => song.key);
+  if (finished.length) removeFromQueue(finished);
+
+  emit('library-dirty');
+
+  const parts = [];
+  if (summary.done) parts.push(`${plural(summary.done, 'song')} added`);
+  if (summary.skipped) parts.push(`${summary.skipped} already installed`);
+  if (summary.failed) parts.push(`${summary.failed} failed`);
+  if (summary.cancelled) parts.push(`${summary.cancelled} not started`);
+  const message = parts.length ? `${parts.join(', ')}.` : 'Nothing was downloaded.';
+
+  if (summary.failed) {
+    toast(message, { tone: 'error', action: { label: 'Retry failed', run: retryFailed } });
+  } else {
+    toast(message);
+  }
+}
+
+function retryFailed() {
+  const failed = state.queue.filter((song) => state.progress.get(song.key)?.status === 'error');
+  startDownload(failed);
+}
+
+/* ---------- dialogs ---------- */
+
+export function confirmBox(title, body, okLabel) {
+  const dialog = $('#confirm-dialog');
+  $('#confirm-title').textContent = title;
+  $('#confirm-body').textContent = body;
+  $('#confirm-ok').textContent = okLabel;
+  dialog.returnValue = '';
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'ok'), { once: true });
+  });
+}
+
+function renderFolder() {
+  $('#folder-path').textContent = state.songsDir;
+  $('#folder').title = `${state.songsDir}\nClick to change`;
+}
+
+function openFolderDialog() {
+  const dialog = $('#folder-dialog');
+  $('#folder-input').value = state.songsDir;
+  $('#folder-error').hidden = true;
+  dialog.showModal();
+  $('#folder-input').select();
+}
+
+async function saveFolder() {
+  const error = $('#folder-error');
+  const result = await api.setFolder($('#folder-input').value).catch((e) => ({ error: e.message }));
+  if (!result || result.error) {
+    error.textContent = result?.error || "Can't use that folder.";
+    error.hidden = false;
+    return;
+  }
+  state.songsDir = result.songsDir;
+  renderFolder();
+  $('#folder-dialog').close();
+  emit('library-dirty');
+  toast('Songs folder changed.');
+}
+
+/* ---------- init ---------- */
+
+export function initQueue({ defaultSongsDir, downloads }) {
+  replaceBox.checked = state.replace;
+  renderFolder();
+  render();
+
+  // The window can be reopened (macOS) while a batch is still running.
+  if (downloads?.running) {
+    setRunning(true);
+    overall.hidden = false;
+  }
+
+  downloadButton.addEventListener('click', () => startDownload(pending()));
+  stopButton.addEventListener('click', () => {
+    stopButton.disabled = true;
+    api.stop().finally(() => (stopButton.disabled = false));
+  });
+  clearButton.addEventListener('click', () => removeFromQueue(state.queue.map((song) => song.key)));
+  replaceBox.addEventListener('change', () => {
+    state.replace = replaceBox.checked;
+    savePrefs();
+  });
+
+  $('#folder').addEventListener('click', openFolderDialog);
+  $('#save-folder').addEventListener('click', saveFolder);
+  $('#folder-input').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      saveFolder();
+    }
+  });
+  $('#browse-folder').addEventListener('click', async () => {
+    const picked = await api.pickFolder().catch(() => null);
+    if (picked) $('#folder-input').value = picked;
+  });
+  $('#reset-folder').addEventListener('click', () => {
+    $('#folder-input').value = defaultSongsDir;
+  });
+
+  api.onProgress(onProgress);
+  api.onOverall(setOverall);
+  api.onDone(onDone);
+}

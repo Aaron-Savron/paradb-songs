@@ -4,142 +4,180 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src https://paradb.net https://maps.paradb.net; connect-src 'none'; font-src 'self'"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https://paradb.net https://maps.paradb.net https://paracommsdb.fencil.xyz; media-src https://paracommsdb.fencil.xyz; connect-src 'none'"
     />
     <title>ParaDB Songs</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <div class="app">
-      <header class="topbar">
-        <div class="brand">
-          <span class="mark" aria-hidden="true">
-            <svg viewBox="0 0 32 32" fill="none">
-              <ellipse cx="16" cy="10" rx="11" ry="5.5" stroke="currentColor" stroke-width="2" />
-              <path d="M5 10v11c0 3 4.9 5.5 11 5.5s11-2.5 11-5.5V10" stroke="currentColor" stroke-width="2" />
-              <path d="M16 17v9m0 0-3.4-3.4M16 26l3.4-3.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </span>
-          <div>
-            <h1>ParaDB Songs</h1>
-            <p>Bulk-download custom songs into Paradiddle</p>
-          </div>
-        </div>
+    <header class="deck">
+      <div class="brand">
+        <span class="brand-keys" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span class="brand-name">ParaDB Songs</span>
+      </div>
 
-        <div class="folder">
-          <div class="folder-text">
-            <span class="folder-label">Songs folder</span>
-            <span id="songs-dir" class="folder-path" title="">Loading…</span>
-          </div>
-          <button id="change-folder" class="btn ghost">Change</button>
-          <button id="open-folder" class="btn ghost">Open</button>
-        </div>
-      </header>
+      <nav class="views" aria-label="Views">
+        <button class="view-tab" type="button" data-view="browse" aria-current="page">Browse</button>
+        <button class="view-tab" type="button" data-view="installed">
+          Installed <span id="installed-count" class="tab-count"></span>
+        </button>
+      </nav>
 
-      <main class="layout">
-        <section class="catalog">
+      <label class="search">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" /><path d="m13 13 4.5 4.5" /></svg>
+        <input id="search" type="search" placeholder="Search songs, artists or charters" autocomplete="off" spellcheck="false" />
+        <kbd title="Press / to search">/</kbd>
+      </label>
+    </header>
+
+    <div class="workspace">
+      <main class="stage">
+        <section id="browse" class="view" aria-label="Browse songs">
           <div class="toolbar">
-            <div class="search">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.8" />
-                <path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-              </svg>
-              <input
-                id="search"
-                type="search"
-                placeholder="Search songs, artists, creators…"
-                autocomplete="off"
-                spellcheck="false"
-              />
-            </div>
-            <select id="sort" aria-label="Sort results">
-              <option value="downloadCount:desc">Most downloaded</option>
-              <option value="submissionDate:desc">Newest</option>
-              <option value="favorites:desc">Most favorited</option>
-              <option value="title:asc">Title A–Z</option>
-              <option value="artist:asc">Artist A–Z</option>
-            </select>
-          </div>
+            <div id="source-switch" class="switch" role="radiogroup" aria-label="Song source"></div>
 
-          <div class="meta-row">
-            <span id="result-count" class="result-count">Loading songs…</span>
-            <div class="meta-actions">
-              <label class="mini-check">
-                <input id="select-page" type="checkbox" />
-                <span>Loaded</span>
-              </label>
-              <button id="select-all" class="link-btn">Select all results</button>
-              <button id="clear-selection" class="link-btn" hidden>Clear</button>
+            <label class="field">
+              <span class="field-label">Sort</span>
+              <select id="sort"></select>
+            </label>
+
+            <label id="difficulty-field" class="field" hidden>
+              <span class="field-label">Difficulty</span>
+              <select id="difficulty"></select>
+            </label>
+
+            <label class="toggle">
+              <input id="hide-installed" type="checkbox" />
+              <span class="toggle-track" aria-hidden="true"></span>
+              Hide installed
+            </label>
+
+            <div class="toolbar-actions">
+              <span id="result-count" class="result-count"></span>
+              <button id="add-page" class="button" type="button">Add page</button>
+              <button id="add-all" class="button" type="button">Add all results</button>
             </div>
           </div>
 
-          <div id="list" class="list" tabindex="0">
-            <div class="skeletons" id="skeletons"></div>
-            <div id="empty" class="empty" hidden>
-              <p id="empty-title">No songs found</p>
-              <p id="empty-body" class="muted">Try a different search.</p>
-            </div>
-            <div id="rows"></div>
+          <div class="columns" aria-hidden="true">
+            <span class="col-song">Song</span>
+            <span class="col-charter">Charter</span>
+            <span class="col-diff">Difficulty</span>
+            <span class="col-len">Length</span>
+            <span class="col-dl">Downloads</span>
+            <span class="col-key"></span>
+          </div>
+
+          <div id="results" class="results" tabindex="-1">
+            <div id="results-rows" role="list"></div>
+            <div id="results-state" class="list-state" hidden></div>
             <div id="sentinel" class="sentinel"></div>
           </div>
         </section>
 
-        <aside class="queue">
-          <div class="queue-head">
-            <h2>Downloads</h2>
-            <span id="queue-total" class="pill">0</span>
-          </div>
-          <p id="queue-summary" class="queue-summary">
-            Tick songs on the left and download them straight into your Paradiddle Songs folder.
-          </p>
-          <div id="queue-list" class="queue-list"></div>
-
-          <div class="queue-foot">
-            <label class="toggle">
-              <input id="overwrite" type="checkbox" />
-              <span>Replace songs that already exist</span>
+        <section id="installed" class="view" aria-label="Installed songs" hidden>
+          <div class="toolbar">
+            <span id="installed-summary" class="result-count"></span>
+            <span class="toolbar-gap"></span>
+            <label class="field">
+              <span class="field-label">Sort</span>
+              <select id="installed-sort">
+                <option value="added">Recently added</option>
+                <option value="name">Name</option>
+                <option value="size">Size</option>
+              </select>
             </label>
-            <button id="download" class="btn primary wide" disabled>Download 0 songs</button>
-            <button id="stop" class="btn danger wide" hidden>Stop downloads</button>
+            <button id="open-songs" class="button" type="button">Open Songs folder</button>
           </div>
-        </aside>
+
+          <div class="columns columns-installed" aria-hidden="true">
+            <span class="col-song">Folder</span>
+            <span class="col-diff">Difficulty</span>
+            <span class="col-size">Size</span>
+            <span class="col-added">Added</span>
+            <span class="col-actions"></span>
+          </div>
+
+          <div class="results">
+            <div id="installed-rows" role="list"></div>
+            <div id="installed-state" class="list-state" hidden></div>
+          </div>
+        </section>
       </main>
 
-      <dialog id="folder-dialog" class="folder-dialog">
-        <h3>Songs folder</h3>
-        <p>
-          Paradiddle loads maps from this folder. Point it at a Quest mount, another drive or any
-          folder you like.
-        </p>
-        <input
-          id="folder-input"
-          type="text"
-          spellcheck="false"
-          autocomplete="off"
-          placeholder="C:\Users\You\Documents\Paradiddle\Songs"
-        />
-        <p id="folder-error" class="form-error" hidden></p>
-        <div class="dialog-actions">
-          <button type="button" id="browse-folder" class="btn ghost">Browse…</button>
-          <span class="spacer"></span>
-          <button type="button" id="cancel-folder" class="btn ghost">Cancel</button>
-          <button type="button" id="save-folder" class="btn primary">Use this folder</button>
+      <aside class="rack" aria-label="Download queue">
+        <div class="rack-head">
+          <h2>Queue</h2>
+          <span id="queue-count" class="rack-count"></span>
+          <button id="clear-queue" class="text-button" type="button" hidden>Clear</button>
         </div>
-      </dialog>
 
-      <div id="toast" class="toast" hidden></div>
+        <button id="folder" class="folder" type="button" title="Change where songs are saved">
+          <span class="folder-label">Saving to</span>
+          <span id="folder-path" class="folder-path"></span>
+        </button>
+
+        <ol id="queue-list" class="queue-list"></ol>
+        <div id="queue-empty" class="queue-empty">
+          <p>Press a song's key to queue it.</p>
+          <p>Songs download into the folder above, unzipped and ready for Paradiddle.</p>
+        </div>
+
+        <div class="rack-foot">
+          <div id="overall" class="overall" hidden>
+            <div class="overall-bar"><span id="overall-fill"></span></div>
+            <div class="overall-text">
+              <span id="overall-label"></span>
+              <span id="overall-speed"></span>
+            </div>
+          </div>
+          <label class="toggle">
+            <input id="replace" type="checkbox" />
+            <span class="toggle-track" aria-hidden="true"></span>
+            Replace songs I already have
+          </label>
+          <div class="go-row">
+            <button id="download" class="go" type="button" disabled>Download</button>
+            <button id="stop" class="stop" type="button" hidden>Stop</button>
+          </div>
+        </div>
+      </aside>
     </div>
 
-    <template id="skeleton-template">
-      <div class="skeleton-row">
-        <span class="skeleton cover"></span>
-        <span class="skeleton-lines">
-          <span class="skeleton line w60"></span>
-          <span class="skeleton line w40"></span>
-        </span>
-      </div>
-    </template>
+    <div id="toast" class="toast" role="status" hidden></div>
+    <audio id="player" preload="none"></audio>
 
-    <script src="renderer.js" defer></script>
+    <dialog id="folder-dialog" class="sheet" aria-labelledby="folder-title">
+      <form method="dialog">
+        <h3 id="folder-title">Where should songs go?</h3>
+        <p class="sheet-note">
+          Paradiddle reads custom songs from <code>Documents\Paradiddle\Songs</code>. A Quest connected
+          over USB works too: point this at <code>Quest\Internal shared storage\Paradiddle\Songs</code>.
+        </p>
+        <div class="path-field">
+          <input id="folder-input" type="text" spellcheck="false" autocomplete="off" />
+          <button id="browse-folder" class="button" type="button">Browse</button>
+        </div>
+        <button id="reset-folder" class="text-button" type="button">Use the default folder</button>
+        <p id="folder-error" class="sheet-error" hidden></p>
+        <div class="sheet-actions">
+          <button class="button" value="cancel">Cancel</button>
+          <button id="save-folder" class="button button-primary" type="button">Save</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="confirm-dialog" class="sheet" aria-labelledby="confirm-title">
+      <form method="dialog">
+        <h3 id="confirm-title"></h3>
+        <p id="confirm-body" class="sheet-note"></p>
+        <div class="sheet-actions">
+          <button class="button" value="cancel">Cancel</button>
+          <button id="confirm-ok" class="button button-primary" value="ok"></button>
+        </div>
+      </form>
+    </dialog>
+
+    <script type="module" src="ui/app.js"></script>
   </body>
 </html>

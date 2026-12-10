@@ -4,30 +4,69 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { app } = require('electron');
 
+const SOURCES = ['paradb', 'paracomms'];
+
 function defaultSongsDir() {
   return path.join(app.getPath('documents'), 'Paradiddle', 'Songs');
 }
 
-function settingsPath() {
+function settingsFile() {
   return path.join(app.getPath('userData'), 'settings.json');
 }
 
+function defaults() {
+  return {
+    songsDir: defaultSongsDir(),
+    source: 'paradb',
+    sorts: {},
+    hideInstalled: false,
+    replace: false,
+    queue: [],
+  };
+}
+
+// Settings are hand-editable JSON, so every field is checked on the way in
+// rather than trusted.
+function clean(raw) {
+  const base = defaults();
+  if (!raw || typeof raw !== 'object') return base;
+
+  const queue = Array.isArray(raw.queue)
+    ? raw.queue
+        .filter((song) => song && typeof song.key === 'string' && song.key.includes(':'))
+        .slice(0, 5000)
+        .map((song) => ({
+          key: song.key.slice(0, 80),
+          title: String(song.title || '').slice(0, 300),
+          artist: String(song.artist || '').slice(0, 300),
+          thumb: typeof song.thumb === 'string' ? song.thumb.slice(0, 500) : null,
+        }))
+    : [];
+
+  return {
+    songsDir: typeof raw.songsDir === 'string' && raw.songsDir.trim() ? raw.songsDir : base.songsDir,
+    source: SOURCES.includes(raw.source) ? raw.source : base.source,
+    sorts: raw.sorts && typeof raw.sorts === 'object' ? { ...raw.sorts } : {},
+    hideInstalled: Boolean(raw.hideInstalled),
+    replace: Boolean(raw.replace),
+    queue,
+  };
+}
+
 function loadSettings() {
-  const fallback = { songsDir: defaultSongsDir() };
   try {
-    const raw = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
-    if (raw && typeof raw.songsDir === 'string' && raw.songsDir.trim()) {
-      return { songsDir: raw.songsDir };
-    }
+    return clean(JSON.parse(fs.readFileSync(settingsFile(), 'utf8')));
   } catch {
-    // First run or unreadable settings: fall back to the default folder.
+    return defaults();
   }
-  return fallback;
 }
 
 function saveSettings(settings) {
-  fs.mkdirSync(path.dirname(settingsPath()), { recursive: true });
-  fs.writeFileSync(settingsPath(), JSON.stringify(settings, null, 2));
+  const file = settingsFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  // Write then rename, so a crash mid-save can't leave half a file behind.
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(settings, null, 2));
+  fs.renameSync(`${file}.tmp`, file);
 }
 
-module.exports = { loadSettings, saveSettings, defaultSongsDir };
+module.exports = { loadSettings, saveSettings, defaultSongsDir, clean };

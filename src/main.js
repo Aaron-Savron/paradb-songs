@@ -1,25 +1,52 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
-const fs = require('node:fs');
 const path = require('node:path');
-const { searchMaps, fetchAllMatching } = require('./paradb');
+const fs = require('node:fs');
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  Notification,
+  dialog,
+  ipcMain,
+  nativeTheme,
+  shell,
+} = require('electron');
+const sources = require('./sources');
 const { DownloadQueue } = require('./downloader');
-const { loadSettings, saveSettings, defaultSongsDir } = require('./settings');
+const { listInstalled, songFolder, FolderWatcher } = require('./library');
+const { loadSettings, saveSettings, defaultSongsDir, clean } = require('./settings');
 
-let mainWindow = null;
+const PAGE_HOSTS = new Set(['paradb.net', 'paracommsdb.fencil.xyz']);
+
+let win = null;
 let settings = null;
 let queue = null;
+let watcher = null;
+let bulkSearch = null;
+
+function send(channel, payload) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+// A window launched from a hidden shell on Windows can inherit "minimized".
+function reveal() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
 
 function createWindow() {
-  mainWindow = new BrowserWindow({
-    width: 1240,
-    height: 820,
-    minWidth: 940,
-    minHeight: 620,
-    backgroundColor: '#0c0a10',
+  win = new BrowserWindow({
+    width: 1320,
+    height: 860,
+    minWidth: 980,
+    minHeight: 640,
+    backgroundColor: '#2b2926',
     title: 'ParaDB Songs',
     show: false,
+    autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -28,107 +55,220 @@ function createWindow() {
     },
   });
 
-  mainWindow.loadFile(path.join(__dirname, 'index.html'));
-  mainWindow.once('ready-to-show', () => mainWindow.show());
-  mainWindow.on('closed', () => {
-    mainWindow = null;
+  let showingError = false;
+  win.loadFile(path.join(__dirname, 'index.html')).catch(() => {});
+  win.once('ready-to-show', reveal);
+  win.webContents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
+    if (!isMainFrame || code === -3 || showingError) return;
+    showingError = true;
+    win
+      .loadFile(path.join(__dirname, 'load-error.html'), { query: { code: String(code), description } })
+      .catch(() => {});
+    reveal();
+  });
+
+  // Links never open inside the app window.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
+
+  win.on('closed', () => {
+    win = null;
   });
 }
 
+// No reload shortcut on purpose: a stray Ctrl+R mid-download would orphan the batch.
+function buildMenu() {
+  const mac = process.platform === 'darwin';
+  return Menu.buildFromTemplate([
+    ...(mac ? [{ role: 'appMenu' }] : []),
+    { label: 'File', submenu: [mac ? { role: 'close' } : { role: 'quit' }] },
+    { role: 'editMenu' },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
+    { role: 'windowMenu' },
+  ]);
+}
+
+function persist(patch) {
+  settings = clean({ ...settings, ...patch });
+  saveSettings(settings);
+}
+
+function setSongsDir(dir) {
+  persist({ songsDir: dir });
+  watcher.watch(dir);
+}
+
+function onBatchDone(summary) {
+  send('downloads:done', summary);
+  if (win) win.setProgressBar(-1);
+
+  const added = summary.done;
+  const failed = summary.failed;
+  if ((added || failed) && Notification.isSupported() && win && !win.isFocused()) {
+    const parts = [];
+    if (added) parts.push(`${added} ${added === 1 ? 'song' : 'songs'} added`);
+    if (summary.skipped) parts.push(`${summary.skipped} already installed`);
+    if (failed) parts.push(`${failed} failed`);
+    const note = new Notification({ title: 'Downloads finished', body: parts.join(', ') });
+    note.on('click', reveal);
+    note.show();
+  }
+}
+
 function registerIpc() {
-  ipcMain.handle('settings:get', () => ({
+  ipcMain.handle('app:state', () => ({
     songsDir: settings.songsDir,
     defaultSongsDir: defaultSongsDir(),
     platform: process.platform,
+    version: app.getVersion(),
+    sources: sources.describeSources(),
+    prefs: {
+      source: settings.source,
+      sorts: settings.sorts,
+      hideInstalled: settings.hideInstalled,
+      replace: settings.replace,
+      queue: settings.queue,
+    },
+    downloads: queue.snapshot(),
   }));
 
-  ipcMain.handle('settings:choose-songs-dir', async () => {
-    if (!mainWindow) return null;
-    mainWindow.focus();
-    const result = await dialog.showOpenDialog(mainWindow, {
+  ipcMain.handle('prefs:save', (_event, prefs) => {
+    if (!prefs || typeof prefs !== 'object') return false;
+    const allowed = ['source', 'sorts', 'hideInstalled', 'replace', 'queue'];
+    const patch = Object.fromEntries(allowed.filter((key) => key in prefs).map((key) => [key, prefs[key]]));
+    persist(patch);
+    return true;
+  });
+
+  ipcMain.handle('folder:pick', async () => {
+    if (!win) return null;
+    const result = await dialog.showOpenDialog(win, {
       title: 'Choose your Paradiddle Songs folder',
       defaultPath: settings.songsDir,
       properties: ['openDirectory', 'createDirectory'],
       buttonLabel: 'Use this folder',
     });
-    if (result.canceled || result.filePaths.length === 0) return null;
-    settings.songsDir = result.filePaths[0];
-    saveSettings(settings);
-    return settings.songsDir;
+    return result.canceled ? null : result.filePaths[0] || null;
   });
 
-  ipcMain.handle('settings:set-songs-dir', async (_event, value) => {
+  ipcMain.handle('folder:set', async (_event, value) => {
     const input = typeof value === 'string' ? value.trim() : '';
     if (!input) return { error: 'Enter a folder path.' };
-
     const target = path.resolve(input);
     try {
       await fs.promises.mkdir(target, { recursive: true });
     } catch (error) {
-      return { error: `Could not use that folder: ${error.message}` };
+      return { error: `Can't use that folder: ${error.message}` };
     }
-
-    settings.songsDir = target;
-    saveSettings(settings);
+    setSongsDir(target);
     return { songsDir: target };
   });
 
-  ipcMain.handle('settings:open-songs-dir', async () => {
+  ipcMain.handle('folder:open', async (_event, name) => {
     try {
+      if (name) {
+        shell.showItemInFolder(songFolder(settings.songsDir, name));
+        return null;
+      }
       await fs.promises.mkdir(settings.songsDir, { recursive: true });
-    } catch {
-      // openPath reports the failure below.
+      return (await shell.openPath(settings.songsDir)) || null;
+    } catch (error) {
+      return error.message;
     }
-    const error = await shell.openPath(settings.songsDir);
-    return error || null;
   });
 
-  ipcMain.handle('maps:search', (_event, args) => searchMaps(args || {}));
+  ipcMain.handle('songs:search', (_event, args) => sources.search(args || {}));
 
-  ipcMain.handle('maps:all', (_event, args) => fetchAllMatching(args || {}));
+  ipcMain.handle('songs:search-all', async (_event, args) => {
+    bulkSearch?.abort();
+    const controller = new AbortController();
+    bulkSearch = controller;
+    try {
+      return await sources.searchAll(args || {}, controller.signal);
+    } finally {
+      if (bulkSearch === controller) bulkSearch = null;
+    }
+  });
+
+  ipcMain.handle('songs:search-all-cancel', () => {
+    bulkSearch?.abort();
+    bulkSearch = null;
+  });
+
+  ipcMain.handle('songs:details', (_event, key) => sources.details(key));
+
+  ipcMain.handle('songs:open-page', (_event, url) => {
+    let parsed;
+    try {
+      parsed = new URL(String(url));
+    } catch {
+      return false;
+    }
+    if (parsed.protocol !== 'https:' || !PAGE_HOSTS.has(parsed.hostname)) return false;
+    shell.openExternal(parsed.href);
+    return true;
+  });
+
+  ipcMain.handle('library:list', () => listInstalled(settings.songsDir));
+
+  ipcMain.handle('library:trash', async (_event, name) => {
+    try {
+      await shell.trashItem(songFolder(settings.songsDir, name));
+      return { ok: true };
+    } catch (error) {
+      return { error: error.message };
+    }
+  });
 
   ipcMain.handle('downloads:start', (_event, args) => {
-    const maps = Array.isArray(args?.maps)
-      ? args.maps
-          .filter((m) => m && typeof m.id === 'string')
-          .map((m) => ({ id: m.id.slice(0, 64), title: String(m.title || m.id).slice(0, 300) }))
+    const songs = Array.isArray(args?.songs)
+      ? args.songs
+          .filter((song) => song && typeof song.key === 'string')
+          .map((song) => ({ key: song.key.slice(0, 80), title: String(song.title || '').slice(0, 300) }))
       : [];
-    queue.start(maps, {
-      songsDir: settings.songsDir,
-      overwrite: Boolean(args?.overwrite),
-    });
-    return queue.snapshot();
+    return queue.start(songs, { songsDir: settings.songsDir, replace: Boolean(args?.replace) });
   });
 
-  ipcMain.handle('downloads:cancel', () => queue.cancel());
+  ipcMain.handle('downloads:stop', () => queue.cancel());
 }
 
-const hasSingleInstanceLock = app.requestSingleInstanceLock();
-
-if (!hasSingleInstanceLock) {
+if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
-  });
+  app.on('second-instance', reveal);
 
   app.whenReady().then(() => {
-    if (process.platform === 'win32') {
-      app.setAppUserModelId('com.aaronsavron.paradbsongs');
-    }
+    if (process.platform === 'win32') app.setAppUserModelId('com.aaronsavron.paradbsongs');
+    nativeTheme.themeSource = 'dark';
 
     settings = loadSettings();
-    queue = new DownloadQueue();
-    queue.on('progress', (item) => {
-      if (mainWindow) mainWindow.webContents.send('downloads:progress', item);
-    });
-    queue.on('done', (summary) => {
-      if (mainWindow) mainWindow.webContents.send('downloads:done', summary);
-    });
+    watcher = new FolderWatcher(() => send('library:changed'));
+    watcher.watch(settings.songsDir);
 
+    queue = new DownloadQueue({ resolveUrl: sources.downloadUrl });
+    let lastOverall = 0;
+    queue.on('progress', (item) => {
+      send('downloads:progress', item);
+      const now = Date.now();
+      if (now - lastOverall > 250) {
+        lastOverall = now;
+        const overall = queue.snapshot();
+        send('downloads:overall', overall);
+        if (win) win.setProgressBar(overall.fraction);
+      }
+    });
+    queue.on('done', onBatchDone);
+
+    Menu.setApplicationMenu(buildMenu());
     registerIpc();
     createWindow();
 
@@ -138,6 +278,7 @@ if (!hasSingleInstanceLock) {
   });
 
   app.on('window-all-closed', () => {
+    watcher?.close();
     if (process.platform !== 'darwin') app.quit();
   });
 }

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+    />
+    <title>ParaDB Songs</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+
+      body {
+        display: grid;
+        place-items: center;
+        background: #2f2c28;
+        color: #ebe3cf;
+        font: 15px/1.5 'Bahnschrift', 'Segoe UI', system-ui, sans-serif;
+      }
+
+      main {
+        max-width: 30rem;
+        padding: 2rem;
+      }
+
+      h1 {
+        margin: 0 0 0.6rem;
+        font-size: 24px;
+        font-weight: 600;
+        font-stretch: 85%;
+      }
+
+      h1::before {
+        content: '';
+        display: inline-block;
+        width: 9px;
+        height: 9px;
+        margin: 0 12px 3px 0;
+        border-radius: 50%;
+        background: #e04a30;
+        box-shadow: 0 0 8px rgb(224 74 48 / 0.8);
+      }
+
+      p {
+        margin: 0;
+        color: #a79e8b;
+      }
+
+      #detail {
+        margin-top: 1rem;
+        color: #776f61;
+        font-size: 13px;
+        word-break: break-word;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>ParaDB Songs didn't load</h1>
+      <p>The app's window failed to open its page. Quit and start it again. If this keeps happening, reinstall the app.</p>
+      <p id="detail"></p>
+    </main>
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      const parts = [params.get('code'), params.get('description')].filter(Boolean);
+      document.getElementById('detail').textContent = parts.length ? `Error ${parts.join(': ')}` : '';
+    </script>
+  </body>
+</html>

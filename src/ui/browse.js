@@ -1,0 +1,509 @@
+import { $, el, compact, count, duration, bytes, date, plural, toast, difficultyMeter, cover } from './dom.js';
+import { api, state, on, currentSource, isInstalled, isQueued, savePrefs } from './store.js';
+import { togglePreview, adoptButton, stopPreview } from './player.js';
+import { addToQueue, toggleQueued, confirmBox } from './queue.js';
+
+const rowsBox = $('#results-rows');
+const stateBox = $('#results-state');
+const results = $('#results');
+const sortSelect = $('#sort');
+const resultCount = $('#result-count');
+const addPage = $('#add-page');
+const addAll = $('#add-all');
+const hideInstalled = $('#hide-installed');
+
+const view = {
+  songs: [],
+  rows: new Map(),
+  total: 0,
+  loading: false,
+  done: false,
+  token: 0,
+  bulk: false,
+  open: null,
+};
+
+/* ---------- toolbar ---------- */
+
+function renderSourceSwitch() {
+  const box = $('#source-switch');
+  box.replaceChildren(
+    ...state.sources.map((source) =>
+      el('button', {
+        type: 'button',
+        role: 'radio',
+        class: 'switch-option',
+        'aria-checked': String(source.id === state.source),
+        title: source.site,
+        text: source.name,
+        onclick: () => setSource(source.id),
+      })
+    )
+  );
+}
+
+function renderSort() {
+  const source = currentSource();
+  const selected = state.sorts[source.id] || source.sorts[0].id;
+  sortSelect.replaceChildren(
+    ...source.sorts.map((sort) => el('option', { value: sort.id, text: sort.label, selected: sort.id === selected }))
+  );
+}
+
+function renderFilters() {
+  const filter = currentSource().filters.find((f) => f.id === 'difficulty');
+  const field = $('#difficulty-field');
+  field.hidden = !filter;
+  if (!filter) return;
+
+  const select = $('#difficulty');
+  select.replaceChildren(
+    el('option', { value: '', text: 'Any' }),
+    ...filter.options.map((name) => el('option', { value: name, text: name }))
+  );
+  select.value = state.filters.difficulty || '';
+}
+
+function setSource(id) {
+  if (id === state.source || view.bulk) return;
+  state.source = id;
+  state.filters = {};
+  savePrefs();
+  renderSourceSwitch();
+  renderSort();
+  renderFilters();
+  reload();
+}
+
+function renderCount() {
+  if (view.loading && view.songs.length === 0) {
+    resultCount.textContent = 'Loading…';
+  } else if (view.total === 0) {
+    resultCount.textContent = '';
+  } else {
+    resultCount.textContent = plural(view.total, 'song');
+  }
+}
+
+function renderBulkButtons() {
+  addAll.textContent = view.bulk ? 'Cancel' : 'Add all results';
+  addAll.disabled = state.running || (view.total === 0 && !view.bulk);
+  addPage.disabled = state.running || view.bulk || view.songs.length === 0;
+}
+
+/* ---------- rows ---------- */
+
+function keyButton(song) {
+  return el('button', {
+    type: 'button',
+    class: 'step',
+    'aria-label': `Queue ${song.title}`,
+    title: 'Add to queue',
+    onclick: (event) => {
+      event.stopPropagation();
+      toggleQueued(song);
+    },
+  });
+}
+
+function buildRow(song) {
+  const row = el('div', {
+    class: 'row',
+    role: 'listitem',
+    tabindex: '0',
+    dataset: { key: song.key },
+  });
+
+  const art = cover(song.thumb, { playable: Boolean(song.preview) });
+  if (song.preview) {
+    const play = el('button', {
+      type: 'button',
+      class: 'play',
+      'aria-label': 'Play preview',
+      title: 'Play preview',
+      onclick: (event) => {
+        event.stopPropagation();
+        togglePreview(song, play);
+      },
+    });
+    art.append(play);
+    adoptButton(song.key, play);
+  }
+
+  const name = el(
+    'span',
+    { class: 'song' },
+    el('span', { class: 'song-title', text: song.title }),
+    el('span', { class: 'song-artist', text: song.artist || 'Unknown artist' })
+  );
+
+  row.append(
+    art,
+    name,
+    el('span', { class: 'cell-charter', text: song.charter || '' }),
+    el('span', { class: 'cell-diff' }, difficultyMeter(song.difficulties)),
+    el('span', { class: 'cell-num cell-len', text: duration(song.length) }),
+    el('span', { class: 'cell-num cell-dl', title: `${count(song.downloads)} downloads`, text: compact(song.downloads) }),
+    el('span', { class: 'cell-key' }, keyButton(song), el('span', { class: 'installed-mark', text: 'Installed' }))
+  );
+
+  row.addEventListener('click', () => toggleDetails(song));
+  row.addEventListener('keydown', (event) => {
+    if (event.target !== row) return;
+    if (event.key === ' ') {
+      event.preventDefault();
+      toggleQueued(song);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      toggleDetails(song);
+    }
+  });
+
+  view.rows.set(song.key, row);
+  syncRow(song);
+  return row;
+}
+
+export function syncRow(song) {
+  const row = view.rows.get(song.key);
+  if (!row) return;
+  const installed = isInstalled(song);
+  const queued = isQueued(song.key);
+  row.classList.toggle('is-installed', installed);
+  row.classList.toggle('is-queued', queued);
+  row.hidden = installed && state.hideInstalled;
+  const step = row.querySelector('.step');
+  step.setAttribute('aria-pressed', String(queued));
+  step.title = queued ? 'Remove from queue' : 'Add to queue';
+  step.hidden = installed;
+}
+
+function syncAllRows() {
+  for (const song of view.songs) syncRow(song);
+  maybeEmpty();
+}
+
+/* ---------- details ---------- */
+
+async function toggleDetails(song) {
+  const row = view.rows.get(song.key);
+  if (!row) return;
+
+  const existing = row.nextElementSibling?.classList.contains('details') ? row.nextElementSibling : null;
+  if (existing) {
+    existing.remove();
+    row.classList.remove('is-open');
+    view.open = null;
+    return;
+  }
+
+  if (view.open) {
+    const openRow = view.rows.get(view.open);
+    openRow?.classList.remove('is-open');
+    openRow?.nextElementSibling?.classList.contains('details') && openRow.nextElementSibling.remove();
+  }
+
+  view.open = song.key;
+  row.classList.add('is-open');
+  const panel = renderDetails(song);
+  row.after(panel);
+
+  if (song.source === 'paracomms' && !song.description) {
+    try {
+      const full = await api.details(song.key);
+      if (full && view.open === song.key) {
+        Object.assign(song, { description: full.description });
+        panel.replaceWith(renderDetails(song));
+      }
+    } catch {
+      // The list data is enough to show; the description is a bonus.
+    }
+  }
+}
+
+function renderDetails(song) {
+  const facts = [
+    ['Album', song.album],
+    ['Year', song.year],
+    ['Genre', song.genres.join(', ')],
+    ['Charted by', song.charter],
+    ['Difficulties', song.difficulties.join(', ')],
+    ['Length', duration(song.length)],
+    ['Size', bytes(song.size)],
+    ['Rating', song.rating != null ? `${song.rating.toFixed(1)} / 5` : ''],
+    ['Favorites', song.favorites ? count(song.favorites) : ''],
+    ['Uploaded', date(song.added)],
+  ].filter(([, value]) => value !== '' && value != null);
+
+  const installed = isInstalled(song);
+  const queued = isQueued(song.key);
+
+  return el(
+    'div',
+    { class: 'details' },
+    cover(song.cover, { size: 'large' }),
+    el(
+      'div',
+      { class: 'details-body' },
+      el('h3', { text: song.title }),
+      el('p', { class: 'details-artist', text: song.artist || 'Unknown artist' }),
+      el(
+        'dl',
+        { class: 'facts' },
+        facts.flatMap(([label, value]) => [el('dt', { text: label }), el('dd', { text: String(value) })])
+      ),
+      song.description ? el('p', { class: 'details-text', text: song.description }) : null,
+      el(
+        'div',
+        { class: 'details-actions' },
+        installed
+          ? el('span', { class: 'installed-mark', text: 'Already installed' })
+          : el('button', {
+              type: 'button',
+              class: 'button button-primary',
+              text: queued ? 'Remove from queue' : 'Add to queue',
+              onclick: (event) => {
+                toggleQueued(song);
+                event.target.textContent = isQueued(song.key) ? 'Remove from queue' : 'Add to queue';
+              },
+            }),
+        el('button', {
+          type: 'button',
+          class: 'button',
+          text: `Open on ${song.source === 'paradb' ? 'ParaDB' : 'Paracomms'}`,
+          onclick: () => api.openPage(song.page),
+        })
+      )
+    )
+  );
+}
+
+/* ---------- loading ---------- */
+
+function showState(title, body, retry) {
+  stateBox.hidden = false;
+  stateBox.replaceChildren(
+    ...[
+      el('p', { class: 'list-state-title', text: title }),
+      body && el('p', { text: body }),
+      retry && el('button', { type: 'button', class: 'button', text: 'Try again', onclick: reload }),
+    ].filter(Boolean)
+  );
+}
+
+function maybeEmpty() {
+  if (view.loading) return;
+  const visible = view.songs.some((song) => !(state.hideInstalled && isInstalled(song)));
+  if (view.songs.length === 0) {
+    showState(
+      state.query ? `No songs match "${state.query}".` : 'This source has no songs right now.',
+      state.query ? 'Check the spelling, or try just the artist.' : null,
+      false
+    );
+  } else if (!visible && view.done) {
+    showState('You already have every song here.', 'Turn off "Hide installed" to see them.', false);
+  } else {
+    stateBox.hidden = true;
+  }
+}
+
+export async function reload() {
+  view.token += 1;
+  view.songs = [];
+  view.rows.clear();
+  view.total = 0;
+  view.done = false;
+  view.open = null;
+  view.loading = false;
+  rowsBox.replaceChildren();
+  results.scrollTop = 0;
+  stopPreview();
+  await loadMore();
+}
+
+async function loadMore() {
+  if (view.loading || view.done) return;
+  const token = view.token;
+  view.loading = true;
+  if (view.songs.length === 0) {
+    showState('Loading songs…', null, false);
+    stateBox.classList.add('is-loading');
+  }
+  renderCount();
+
+  try {
+    const page = await api.search({
+      source: state.source,
+      query: state.query,
+      sort: state.sorts[state.source],
+      difficulty: state.filters.difficulty || undefined,
+      offset: view.songs.length,
+    });
+    if (token !== view.token) return;
+
+    const fresh = page.songs.filter((song) => !view.rows.has(song.key));
+    view.songs.push(...fresh);
+    view.total = page.total;
+    view.done = page.songs.length === 0 || view.songs.length >= page.total;
+    rowsBox.append(...fresh.map(buildRow));
+  } catch (error) {
+    if (token !== view.token) return;
+    view.done = true;
+    if (view.songs.length === 0) {
+      showState(`Couldn't load songs from ${currentSource().name}.`, cleanError(error), true);
+    } else {
+      toast(cleanError(error), { tone: 'error' });
+    }
+  } finally {
+    if (token === view.token) {
+      view.loading = false;
+      stateBox.classList.remove('is-loading');
+      renderCount();
+      renderBulkButtons();
+      if (stateBox.querySelector('.button') == null) maybeEmpty();
+      fillViewport();
+    }
+  }
+}
+
+// With "Hide installed" on, a page can come back with nothing visible.
+// Keep pulling until the list overflows or the source runs out.
+function fillViewport() {
+  requestAnimationFrame(() => {
+    if (!view.done && !view.loading && results.scrollHeight <= results.clientHeight + 200) loadMore();
+  });
+}
+
+export function cleanError(error) {
+  return String(error?.message || error || 'Something went wrong.').replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, '');
+}
+
+/* ---------- bulk add ---------- */
+
+function addVisiblePage() {
+  const songs = view.songs.filter((song) => !isInstalled(song) && !isQueued(song.key));
+  if (songs.length === 0) {
+    toast('Everything loaded here is already queued or installed.');
+    return;
+  }
+  addToQueue(songs);
+  toast(`Added ${plural(songs.length, 'song')} to the queue.`);
+}
+
+async function addEveryResult() {
+  if (view.bulk) {
+    view.bulk = false;
+    api.cancelSearchAll();
+    renderBulkButtons();
+    return;
+  }
+
+  if (view.total > 200) {
+    const ok = await confirmBox(
+      `Add all ${count(view.total)} songs?`,
+      `That's every song${state.query ? ` matching "${state.query}"` : ` on ${currentSource().name}`}. Songs you already have are left out.`,
+      'Add them'
+    );
+    if (!ok) return;
+  }
+
+  view.bulk = true;
+  renderBulkButtons();
+  addAll.textContent = 'Cancel';
+  resultCount.textContent = 'Collecting every result…';
+
+  try {
+    const result = await api.searchAll({
+      source: state.source,
+      query: state.query,
+      sort: state.sorts[state.source],
+      difficulty: state.filters.difficulty || undefined,
+    });
+    if (!view.bulk) return;
+    const songs = result.songs.filter((song) => !isInstalled(song) && !isQueued(song.key));
+    addToQueue(songs);
+    const note = result.truncated ? ` (stopped at the first ${count(result.songs.length)})` : '';
+    toast(songs.length ? `Added ${plural(songs.length, 'song')} to the queue${note}.` : 'You already have all of them.');
+  } catch (error) {
+    if (view.bulk) toast(cleanError(error), { tone: 'error' });
+  } finally {
+    view.bulk = false;
+    renderCount();
+    renderBulkButtons();
+  }
+}
+
+/* ---------- wiring ---------- */
+
+let searchTimer = 0;
+
+export function setQuery(text) {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    const next = text.trim();
+    if (next === state.query) return;
+    state.query = next;
+    reload();
+  }, 280);
+}
+
+export function focusFirstRow() {
+  const first = [...rowsBox.children].find((node) => node.classList.contains('row') && !node.hidden);
+  first?.focus();
+}
+
+export function initBrowse() {
+  renderSourceSwitch();
+  renderSort();
+  renderFilters();
+  hideInstalled.checked = state.hideInstalled;
+
+  sortSelect.addEventListener('change', () => {
+    state.sorts = { ...state.sorts, [state.source]: sortSelect.value };
+    savePrefs();
+    reload();
+  });
+
+  $('#difficulty').addEventListener('change', (event) => {
+    state.filters.difficulty = event.target.value;
+    reload();
+  });
+
+  hideInstalled.addEventListener('change', () => {
+    state.hideInstalled = hideInstalled.checked;
+    savePrefs();
+    syncAllRows();
+    fillViewport();
+  });
+
+  addPage.addEventListener('click', addVisiblePage);
+  addAll.addEventListener('click', addEveryResult);
+
+  results.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const rows = [...rowsBox.querySelectorAll('.row:not([hidden])')];
+    const index = rows.indexOf(document.activeElement);
+    const next = rows[index + (event.key === 'ArrowDown' ? 1 : -1)] || (index === -1 ? rows[0] : null);
+    if (next) {
+      event.preventDefault();
+      next.focus();
+    }
+  });
+
+  new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && loadMore(), {
+    root: results,
+    rootMargin: '400px',
+  }).observe($('#sentinel'));
+
+  on('queue-changed', (keys) => {
+    for (const key of keys || view.rows.keys()) {
+      const song = view.songs.find((s) => s.key === key);
+      if (song) syncRow(song);
+    }
+    renderBulkButtons();
+  });
+  on('installed-changed', syncAllRows);
+  on('running-changed', renderBulkButtons);
+
+  return reload();
+}

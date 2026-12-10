@@ -2,21 +2,34 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 
-function subscribe(channel, callback) {
+function on(channel, callback) {
   const listener = (_event, payload) => callback(payload);
   ipcRenderer.on(channel, listener);
   return () => ipcRenderer.removeListener(channel, listener);
 }
 
-contextBridge.exposeInMainWorld('paradb', {
-  getSettings: () => ipcRenderer.invoke('settings:get'),
-  chooseSongsDir: () => ipcRenderer.invoke('settings:choose-songs-dir'),
-  setSongsDir: (value) => ipcRenderer.invoke('settings:set-songs-dir', value),
-  openSongsDir: () => ipcRenderer.invoke('settings:open-songs-dir'),
-  searchMaps: (args) => ipcRenderer.invoke('maps:search', args),
-  fetchAllMatching: (args) => ipcRenderer.invoke('maps:all', args),
-  startDownloads: (args) => ipcRenderer.invoke('downloads:start', args),
-  cancelDownloads: () => ipcRenderer.invoke('downloads:cancel'),
-  onProgress: (callback) => subscribe('downloads:progress', callback),
-  onDone: (callback) => subscribe('downloads:done', callback),
+contextBridge.exposeInMainWorld('songs', {
+  getState: () => ipcRenderer.invoke('app:state'),
+  savePrefs: (prefs) => ipcRenderer.invoke('prefs:save', prefs),
+
+  pickFolder: () => ipcRenderer.invoke('folder:pick'),
+  setFolder: (dir) => ipcRenderer.invoke('folder:set', dir),
+  openFolder: (name) => ipcRenderer.invoke('folder:open', name),
+
+  search: (args) => ipcRenderer.invoke('songs:search', args),
+  searchAll: (args) => ipcRenderer.invoke('songs:search-all', args),
+  cancelSearchAll: () => ipcRenderer.invoke('songs:search-all-cancel'),
+  details: (key) => ipcRenderer.invoke('songs:details', key),
+  openPage: (url) => ipcRenderer.invoke('songs:open-page', url),
+
+  installed: () => ipcRenderer.invoke('library:list'),
+  trash: (name) => ipcRenderer.invoke('library:trash', name),
+
+  download: (args) => ipcRenderer.invoke('downloads:start', args),
+  stop: () => ipcRenderer.invoke('downloads:stop'),
+
+  onProgress: (callback) => on('downloads:progress', callback),
+  onOverall: (callback) => on('downloads:overall', callback),
+  onDone: (callback) => on('downloads:done', callback),
+  onLibraryChanged: (callback) => on('library:changed', callback),
 });
