@@ -159,7 +159,7 @@ async function startDownload(songs) {
   if (songs.length > 40) {
     const ok = await confirmBox(
       `Download ${plural(songs.length, 'song')}?`,
-      `Songs are usually 10–40 MB each, so this could take a while and use a few gigabytes in ${state.songsDir}.`,
+      `Songs are usually 10 to 40 MB each, so this could take a while and use a few gigabytes in ${state.songsDir}.`,
       'Download'
     );
     if (!ok) return;
@@ -244,15 +244,56 @@ export function confirmBox(title, body, okLabel) {
   });
 }
 
+let folder = { auto: true, found: false, gameInstalled: false, candidates: [] };
+
+function folderStatus() {
+  if (!folder.auto) return 'Saving to a folder you picked';
+  if (folder.found) return 'Found Paradiddle, saving to';
+  if (folder.gameInstalled) return 'Paradiddle is installed but hasn’t run yet, saving to';
+  return 'Couldn’t find Paradiddle, saving to';
+}
+
 function renderFolder() {
+  const box = $('#folder');
+  $('#folder-label').textContent = folderStatus();
   $('#folder-path').textContent = state.songsDir;
-  $('#folder').title = `${state.songsDir}\nClick to change`;
+  box.title = `${state.songsDir}\nClick to change`;
+  box.dataset.found = String(!folder.auto || folder.found);
+}
+
+function applyFolder(info) {
+  folder = info;
+  const changed = info.songsDir !== state.songsDir;
+  state.songsDir = info.songsDir;
+  renderFolder();
+  if (changed) emit('library-dirty');
+}
+
+function renderCandidates() {
+  const list = $('#folder-found');
+  list.hidden = folder.candidates.length < 2;
+  list.replaceChildren(
+    el('p', { class: 'found-label', text: 'Paradiddle folders on this PC' }),
+    ...folder.candidates.map((candidate) =>
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'found-option',
+          onclick: () => ($('#folder-input').value = candidate.songsDir),
+        },
+        el('span', { class: 'found-path', text: candidate.songsDir }),
+        el('span', { class: 'found-count', text: plural(candidate.songs, 'song') })
+      )
+    )
+  );
 }
 
 function openFolderDialog() {
   const dialog = $('#folder-dialog');
   $('#folder-input').value = state.songsDir;
   $('#folder-error').hidden = true;
+  renderCandidates();
   dialog.showModal();
   $('#folder-input').select();
 }
@@ -265,17 +306,24 @@ async function saveFolder() {
     error.hidden = false;
     return;
   }
-  state.songsDir = result.songsDir;
-  renderFolder();
+  applyFolder(result);
   $('#folder-dialog').close();
-  emit('library-dirty');
   toast('Songs folder changed.');
+}
+
+async function findAutomatically() {
+  const result = await api.autoFolder().catch(() => null);
+  if (!result) return;
+  applyFolder(result);
+  $('#folder-dialog').close();
+  toast(result.found ? 'Found your Paradiddle Songs folder.' : 'Couldn’t find Paradiddle, using your Documents folder.');
 }
 
 /* ---------- init ---------- */
 
-export function initQueue({ defaultSongsDir, downloads }) {
+export function initQueue({ folder: info, downloads }) {
   replaceBox.checked = state.replace;
+  folder = info;
   renderFolder();
   render();
 
@@ -308,9 +356,7 @@ export function initQueue({ defaultSongsDir, downloads }) {
     const picked = await api.pickFolder().catch(() => null);
     if (picked) $('#folder-input').value = picked;
   });
-  $('#reset-folder').addEventListener('click', () => {
-    $('#folder-input').value = defaultSongsDir;
-  });
+  $('#reset-folder').addEventListener('click', findAutomatically);
 
   api.onProgress(onProgress);
   api.onOverall(setOverall);

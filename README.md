@@ -1,43 +1,32 @@
 # ParaDB Songs
 
-A desktop app for finding and installing custom songs for [Paradiddle](https://paradiddleapp.com/).
+ok so I play a LOT of Paradiddle. like an embarrassing amount. and the one thing that always killed the vibe was getting new songs into the game. open the site, download a zip, unzip it, find the Songs folder, drag it in, do it again 40 more times. by the time I was done I didn't even wanna drum anymore lol
 
-Browse two community chart databases, [ParaDB](https://paradb.net) and
-[Paracomms](https://paracommsdb.fencil.xyz), queue as many songs as you like, and download them
-straight into your `Documents/Paradiddle/Songs` folder, already unzipped and named the way the game
-expects.
+so I built this. you pick songs, hit download, and they just show up in Paradiddle. thats it. no zips, no hunting for folders, nothing
 
 ![ParaDB Songs](build/icon.png)
 
-## Features
+## what it does
 
-- **Two sources.** Switch between ParaDB and Paracomms. Search by song, artist or charter, and sort
-  by downloads, date, favorites, title or artist (whatever each site supports).
-- **Previews.** Hover a Paracomms cover and press play to hear the song before downloading it.
-- **Song details.** Click a song to see its album, year, genre, charter, length, size, rating and
-  the charter's notes.
-- **Difficulty at a glance.** Each song shows four small segments for Easy, Medium, Hard and Expert.
-  Paracomms can also be filtered to one difficulty.
-- **Knows what you have.** Songs already in your folder are marked as installed, and
-  "Hide installed" filters them out.
-- **A real queue.** Add one song, a page, or every result of a search. The queue is saved between
-  launches. Downloads run three at a time, with per-song and overall progress, speed, and a
-  taskbar progress bar. Failed songs stay in the queue with a Retry button.
-- **Installed view.** See every song in your folder with its difficulties, size and date added.
-  Show it in Explorer, or move it to the Recycle Bin.
-- **Live folder watching.** Songs you add or delete outside the app show up right away.
-- **Quest support.** Point the app at a Quest connected over USB
-  (`Quest/Internal shared storage/Paradiddle/Songs`) and it downloads there directly.
+- **pulls from both big chart sites.** [ParaDB](https://paradb.net) and [Paracomms](https://paracommsdb.fencil.xyz), switch between them with one click. search by song, artist or whoever charted it
+- **finds Paradiddle for you.** it figures out where the game keeps its songs on its own, even if your Documents folder got eaten by OneDrive or lives on another drive (mine did, thats literally why I added this). you shouldnt have to think about folders at all
+- **preview before you download.** Paracomms songs have a little play button on the cover so you can hear it first
+- **song info.** click any song to see album, year, genre, who charted it, length, size, rating and the charter's notes. some charters put important stuff in there like "use my kit for this one" so def read those
+- **difficulty bars.** every song has 4 little bars for Easy, Medium, Hard and Expert so you can see whats charted without clicking in. you can also filter Paracomms by difficulty
+- **knows what you already have.** songs you already own get marked installed, and you can hide them so you only see new stuff
+- **a real queue.** queue one song, a whole page, or every result of a search. it remembers your queue if you close the app. downloads 3 at a time with progress and speed, and if something fails you can just hit retry
+- **installed tab.** see everything in your Songs folder with size and difficulties, open it in Explorer, or yeet it to the Recycle Bin
+- **updates live.** if you add or delete songs outside the app it notices right away
 
-## Install
+## getting it
 
-Download the installer for your platform from the [Releases](../../releases) page:
+grab the installer from the [Releases](../../releases) page:
 
-- **Windows**: `.exe` installer
-- **macOS**: `.dmg` (unsigned, so right-click the app and choose Open the first time)
-- **Linux**: `.AppImage`
+- **Windows**: the `.exe`
+- **Mac**: the `.dmg`. its unsigned so the first time right click it and hit Open
+- **Linux**: the `.AppImage`. if you run Paradiddle through Proton it finds the Songs folder inside the Proton prefix too
 
-Or run it from source (Node.js 20 or newer):
+or run it from source if thats your thing (needs Node 20 or newer):
 
 ```bash
 git clone https://github.com/Aaron-Savron/paradb-songs.git
@@ -46,66 +35,58 @@ npm install
 npm start
 ```
 
-## Using it
+## how to use it
 
-1. Check the **Saving to** box in the queue. It starts on `Documents/Paradiddle/Songs`; click it to
-   choose a different folder.
-2. Search, then press a song's key to queue it. **Add page** queues everything loaded, and
-   **Add all results** queues the whole search.
-3. Press **Download**. **Stop** cancels whatever hasn't finished yet.
-4. Restart Paradiddle to see the new songs.
+1. open the app. the box at the top of the queue should say **Found Paradiddle**. if it says it couldnt find it, launch Paradiddle once so it makes its folders, then come back
+2. search for stuff and hit the little key on the right of a song to queue it. it lights up red when its queued
+3. hit **Download**
+4. restart Paradiddle and drum
 
-Keyboard: `/` jumps to search, arrow keys move through results, `Space` queues the focused song and
-`Enter` opens its details.
+shortcuts if youre lazy like me: `/` jumps to search, arrow keys move through songs, `Space` queues one and `Enter` opens its info
 
-## How it works
+## the nerdy part
 
-The app only uses the same public endpoints as the websites:
+the app only uses the same public stuff the websites use:
 
-| Source    | Listing                                  | Download                                 |
+| site      | list songs                               | download                                 |
 | --------- | ---------------------------------------- | ---------------------------------------- |
 | ParaDB    | `GET paradb.net/api/maps`                | `GET paradb.net/api/maps/<id>/download`  |
-| Paracomms | `GET paracommsdb.fencil.xyz/api/charts/` | `GET …/api/charts/<id>/download/`        |
+| Paracomms | `GET paracommsdb.fencil.xyz/api/charts/` | `GET .../api/charts/<id>/download/`      |
 
-Each download is a zip holding one folder named after the song. The app extracts it to a temp
-folder, checks that nothing in it points outside that folder, then moves it into your Songs folder.
-Existing folders are left alone unless you turn on **Replace songs I already have**.
+every download is a zip with one folder in it named after the song. the app unzips it somewhere temporary, makes sure nothing in the zip is trying to write outside that folder, then moves it into your Songs folder. if you already have that song it leaves yours alone unless you turn on **Replace songs I already have**
 
-Network requests and file access happen in Electron's main process. The window runs sandboxed with
-a strict Content Security Policy and no Node access, and the main process only downloads from
-those two sites, whatever the page asks for.
+to find the game it checks your real Documents folder, OneDrive, every Steam library on your PC and the Proton prefix on Linux, then picks the one Paradiddle has actually been using. if you set a folder yourself it sticks with yours
 
-### Code layout
+all the downloading and file stuff happens in Electron's main process. the window itself is sandboxed with no Node access and a strict content security policy, and it can only ever download from those two sites
 
 ```
 src/
-  main.js          window, menu, IPC
-  sources/         one module per song site, plus a shared fetch helper
-  downloader.js    the download queue: fetch, unzip, move into place
-  library.js       reads and watches the Songs folder
-  settings.js      settings.json in the app's data folder
-  ui/              the window: browse, queue, installed view, audio preview
+  main.js          window, menu, talking to the UI
+  locate.js        finds Paradiddle's Songs folder
+  sources/         one file per chart site
+  downloader.js    the queue: download, unzip, move into place
+  library.js       reads and watches your Songs folder
+  settings.js      saves your settings
+  ui/              everything you see
 ```
 
-Adding another chart site means writing one module in `src/sources/` that exports `list()` and
-`downloadUrl()`, and registering it in `src/sources/index.js`.
+if another chart site pops up, adding it is basically one file in `src/sources/`. PRs welcome fr
 
-## Build installers
+## building installers
 
 ```bash
 npm run dist
 ```
 
-Installers land in `release/`. Pushing a `v*` tag runs the GitHub Actions workflow, which builds for
-Windows, macOS and Linux and attaches the installers to a GitHub release.
+they end up in `release/`. pushing a `v*` tag builds Windows, Mac and Linux on GitHub Actions and puts them on the Releases page
 
-## Notes
+## stuff to know
 
-- This is an unofficial tool. It isn't affiliated with Paradiddle, ParaDB or Paracomms.
-- Charts and audio belong to their authors and rights holders. Downloads through the app count as
-  downloads on each site.
-- The app downloads three songs at a time to stay gentle on both sites.
+- this is a fan project, not affiliated with Paradiddle, ParaDB or Paracomms. just a guy who wanted more songs faster
+- charts and audio belong to the charters and artists. downloads through the app still count on each site so the charters get their numbers
+- it only downloads 3 songs at a time so it doesnt hammer the sites. be nice to the people hosting this stuff for free
+- huge shoutout to everyone charting songs. none of this matters without yall
 
-## License
+## license
 
-MIT
+MIT, do whatever

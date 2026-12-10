@@ -924,6 +924,21 @@ option {
   font-size: 12px;
 }
 
+.folder-label::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 7px 1px 0;
+  border-radius: 50%;
+  background: var(--orange);
+}
+
+.folder[data-found='true'] .folder-label::before {
+  background: var(--yellow);
+  box-shadow: 0 0 5px rgb(243 203 77 / 0.6);
+}
+
 .folder-path {
   overflow: hidden;
   white-space: nowrap;
@@ -1236,6 +1251,45 @@ option {
 .sheet .text-button {
   margin-top: 8px;
   padding-left: 0;
+}
+
+.found {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+
+.found-label {
+  margin: 0 0 2px;
+  color: var(--legend-faint);
+  font-size: 12px;
+}
+
+.found-option {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-key);
+  background: var(--well);
+  text-align: left;
+}
+
+.found-option:hover {
+  border-color: var(--legend-faint);
+}
+
+.found-path {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.found-count {
+  flex: none;
+  color: var(--legend-dim);
 }
 
 .sheet-error {

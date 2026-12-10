@@ -113,7 +113,7 @@
         </div>
 
         <button id="folder" class="folder" type="button" title="Change where songs are saved">
-          <span class="folder-label">Saving to</span>
+          <span id="folder-label" class="folder-label">Saving to</span>
           <span id="folder-path" class="folder-path"></span>
         </button>
 
@@ -151,14 +151,15 @@
       <form method="dialog">
         <h3 id="folder-title">Where should songs go?</h3>
         <p class="sheet-note">
-          Paradiddle reads custom songs from <code>Documents\Paradiddle\Songs</code>. A Quest connected
-          over USB works too: point this at <code>Quest\Internal shared storage\Paradiddle\Songs</code>.
+          The app finds Paradiddle's Songs folder by itself, even when Documents lives in OneDrive or
+          on another drive. Only change this if you keep songs somewhere unusual.
         </p>
+        <div id="folder-found" class="found" hidden></div>
         <div class="path-field">
           <input id="folder-input" type="text" spellcheck="false" autocomplete="off" />
           <button id="browse-folder" class="button" type="button">Browse</button>
         </div>
-        <button id="reset-folder" class="text-button" type="button">Use the default folder</button>
+        <button id="reset-folder" class="text-button" type="button">Find it automatically</button>
         <p id="folder-error" class="sheet-error" hidden></p>
         <div class="sheet-actions">
           <button class="button" value="cancel">Cancel</button>

@@ -17,6 +17,8 @@ function settingsFile() {
 function defaults() {
   return {
     songsDir: defaultSongsDir(),
+    // false means the app finds the folder itself on every launch.
+    songsDirPicked: false,
     source: 'paradb',
     sorts: {},
     hideInstalled: false,
@@ -43,8 +45,15 @@ function clean(raw) {
         }))
     : [];
 
+  const songsDir = typeof raw.songsDir === 'string' && raw.songsDir.trim() ? raw.songsDir : base.songsDir;
+  // Settings from before auto-detection have no flag. Keep a folder the user
+  // clearly chose, and let the default one be found automatically instead.
+  const picked =
+    typeof raw.songsDirPicked === 'boolean' ? raw.songsDirPicked : songsDir !== base.songsDir;
+
   return {
-    songsDir: typeof raw.songsDir === 'string' && raw.songsDir.trim() ? raw.songsDir : base.songsDir,
+    songsDir,
+    songsDirPicked: picked,
     source: SOURCES.includes(raw.source) ? raw.source : base.source,
     sorts: raw.sorts && typeof raw.sorts === 'object' ? { ...raw.sorts } : {},
     hideInstalled: Boolean(raw.hideInstalled),

@@ -15,7 +15,8 @@ const {
 const sources = require('./sources');
 const { DownloadQueue } = require('./downloader');
 const { listInstalled, songFolder, FolderWatcher } = require('./library');
-const { loadSettings, saveSettings, defaultSongsDir, clean } = require('./settings');
+const { loadSettings, saveSettings, clean } = require('./settings');
+const { locateParadiddle } = require('./locate');
 
 const PAGE_HOSTS = new Set(['paradb.net', 'paracommsdb.fencil.xyz']);
 
@@ -24,6 +25,7 @@ let settings = null;
 let queue = null;
 let watcher = null;
 let bulkSearch = null;
+let located = null;
 
 function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
@@ -102,9 +104,27 @@ function persist(patch) {
   saveSettings(settings);
 }
 
-function setSongsDir(dir) {
-  persist({ songsDir: dir });
-  watcher.watch(dir);
+function setSongsDir(dir, { picked }) {
+  persist({ songsDir: dir, songsDirPicked: picked });
+  watcher?.watch(dir);
+}
+
+async function detectSongsDir() {
+  located = await locateParadiddle(app.getPath('documents')).catch(() => null);
+  if (located && !settings.songsDirPicked && located.songsDir !== settings.songsDir) {
+    setSongsDir(located.songsDir, { picked: false });
+  }
+  return located;
+}
+
+function folderInfo() {
+  return {
+    songsDir: settings.songsDir,
+    auto: !settings.songsDirPicked,
+    found: Boolean(located?.found),
+    gameInstalled: Boolean(located?.installDir),
+    candidates: located?.candidates || [],
+  };
 }
 
 function onBatchDone(summary) {
@@ -127,7 +147,7 @@ function onBatchDone(summary) {
 function registerIpc() {
   ipcMain.handle('app:state', () => ({
     songsDir: settings.songsDir,
-    defaultSongsDir: defaultSongsDir(),
+    folder: folderInfo(),
     platform: process.platform,
     version: app.getVersion(),
     sources: sources.describeSources(),
@@ -169,8 +189,15 @@ function registerIpc() {
     } catch (error) {
       return { error: `Can't use that folder: ${error.message}` };
     }
-    setSongsDir(target);
-    return { songsDir: target };
+    setSongsDir(target, { picked: true });
+    return folderInfo();
+  });
+
+  ipcMain.handle('folder:auto', async () => {
+    settings.songsDirPicked = false;
+    await detectSongsDir();
+    persist({ songsDirPicked: false });
+    return folderInfo();
   });
 
   ipcMain.handle('folder:open', async (_event, name) => {
@@ -246,11 +273,12 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on('second-instance', reveal);
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     if (process.platform === 'win32') app.setAppUserModelId('com.aaronsavron.paradbsongs');
     nativeTheme.themeSource = 'dark';
 
     settings = loadSettings();
+    await detectSongsDir();
     watcher = new FolderWatcher(() => send('library:changed'));
     watcher.watch(settings.songsDir);
 

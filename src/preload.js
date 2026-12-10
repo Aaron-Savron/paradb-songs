@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('songs', {
 
   pickFolder: () => ipcRenderer.invoke('folder:pick'),
   setFolder: (dir) => ipcRenderer.invoke('folder:set', dir),
+  autoFolder: () => ipcRenderer.invoke('folder:auto'),
   openFolder: (name) => ipcRenderer.invoke('folder:open', name),
 
   search: (args) => ipcRenderer.invoke('songs:search', args),

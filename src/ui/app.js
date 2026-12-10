@@ -70,7 +70,7 @@ async function boot() {
   search.addEventListener('input', onSearchInput);
   bindGlobalKeys();
 
-  initQueue({ defaultSongsDir: app.defaultSongsDir, downloads: app.downloads });
+  initQueue({ folder: app.folder, downloads: app.downloads });
   await initInstalled();
   await initBrowse();
 }
