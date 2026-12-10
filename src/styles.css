@@ -534,12 +534,6 @@ option {
   object-fit: cover;
 }
 
-.cover-large {
-  width: 168px;
-  height: 168px;
-  border-radius: 4px;
-}
-
 .q-item .cover {
   width: 34px;
   height: 34px;
@@ -665,65 +659,148 @@ option {
   box-shadow: 0 0 6px rgb(243 203 77 / 0.6);
 }
 
-/* Details drawer */
+/* Details drawer
+   The outer grid animates its one row from 0fr to 1fr, which slides the
+   panel open at its natural height without measuring anything in JS. */
 
 .details {
   display: grid;
-  grid-template-columns: 168px minmax(0, 1fr);
-  gap: 22px;
-  margin: 0 0 8px 64px;
-  padding: 18px 20px;
-  border-radius: var(--radius-panel);
-  background: var(--panel);
-  border: 1px solid var(--line-soft);
+  grid-template-rows: 0fr;
+  margin-left: 64px;
+  opacity: 0;
+  transition: grid-template-rows 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.16s ease-out;
   cursor: default;
   user-select: text;
 }
 
+.details.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.details-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.details-card {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 18px;
+  margin: 2px 0 8px;
+  padding: 14px 16px;
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  border: 1px solid var(--line-soft);
+}
+
+.cover-large {
+  width: 112px;
+  height: 112px;
+}
+
+.cover .cover-full {
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.cover .cover-full.is-loaded {
+  opacity: 1;
+}
+
+.details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.details-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.details-name {
+  flex: 1;
+  min-width: 0;
+}
+
 .details h3 {
   margin: 0;
-  font-size: 24px;
+  font-size: 19px;
   font-weight: 600;
   font-stretch: 85%;
-  line-height: 1.15;
+  line-height: 1.2;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .details-artist {
-  margin: 2px 0 14px;
+  margin: 1px 0 0;
   color: var(--legend-dim);
-  font-size: 16px;
-}
-
-.facts {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 4px 18px;
-  margin: 0;
-  max-width: 520px;
-}
-
-.facts dt {
-  color: var(--legend-faint);
-}
-
-.facts dd {
-  margin: 0;
-}
-
-.details-text {
-  margin: 14px 0 0;
-  max-width: 64ch;
-  color: var(--legend-dim);
-  white-space: pre-line;
-  max-height: 11em;
-  overflow-y: auto;
 }
 
 .details-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 16px;
+  gap: 8px;
+  flex: none;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 8px 18px;
+  margin: 0;
+}
+
+.fact {
+  min-width: 0;
+}
+
+.facts dt {
+  color: var(--legend-faint);
+  font-size: 12px;
+}
+
+.facts dd {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.details-notes-slot.is-filled {
+  animation: fade-in 0.2s ease-out;
+}
+
+.details-notes {
+  border-top: 1px solid var(--line-soft);
+  padding-top: 9px;
+}
+
+.details-text {
+  margin: 0;
+  max-width: 72ch;
+  color: var(--legend-dim);
+  white-space: pre-line;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.details-notes.is-expanded .details-text {
+  display: block;
+  max-height: 12em;
+  overflow-y: auto;
+}
+
+.details-notes .text-button {
+  margin-top: 4px;
+  padding-left: 0;
 }
 
 /* Empty, loading and error states */
@@ -1176,6 +1253,12 @@ option {
 @keyframes blink {
   50% {
     opacity: 0.35;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
   }
 }
 

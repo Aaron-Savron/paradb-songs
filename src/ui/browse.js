@@ -148,6 +148,11 @@ function buildRow(song) {
   );
 
   row.addEventListener('click', () => toggleDetails(song));
+  let hoverTimer = 0;
+  row.addEventListener('pointerenter', () => {
+    hoverTimer = setTimeout(() => fetchDescription(song), 180);
+  });
+  row.addEventListener('pointerleave', () => clearTimeout(hoverTimer));
   row.addEventListener('keydown', (event) => {
     if (event.target !== row) return;
     if (event.key === ' ') {
@@ -185,40 +190,78 @@ function syncAllRows() {
 
 /* ---------- details ---------- */
 
-async function toggleDetails(song) {
+const detailRequests = new Map();
+
+// Paracomms only sends the charter's notes on the per-chart endpoint. Start
+// that request on hover so the panel usually has it by the time it opens.
+function fetchDescription(song) {
+  if (song.source !== 'paracomms' || song.description) return Promise.resolve(song.description);
+  if (!detailRequests.has(song.key)) {
+    detailRequests.set(
+      song.key,
+      api
+        .details(song.key)
+        .then((full) => (song.description = full?.description || ''))
+        .catch(() => {
+          detailRequests.delete(song.key);
+          return '';
+        })
+    );
+  }
+  return detailRequests.get(song.key);
+}
+
+function closePanel(panel) {
+  panel.classList.remove('is-open');
+  panel.addEventListener('transitionend', () => panel.remove(), { once: true });
+  // Reduced motion means no transition, so no transitionend either.
+  setTimeout(() => panel.remove(), 260);
+}
+
+function toggleDetails(song) {
   const row = view.rows.get(song.key);
   if (!row) return;
 
-  const existing = row.nextElementSibling?.classList.contains('details') ? row.nextElementSibling : null;
-  if (existing) {
-    existing.remove();
-    row.classList.remove('is-open');
-    view.open = null;
-    return;
-  }
-
+  const wasOpen = view.open === song.key;
   if (view.open) {
     const openRow = view.rows.get(view.open);
     openRow?.classList.remove('is-open');
-    openRow?.nextElementSibling?.classList.contains('details') && openRow.nextElementSibling.remove();
+    const panel = openRow?.nextElementSibling;
+    if (panel?.classList.contains('details')) closePanel(panel);
+    view.open = null;
   }
+  if (wasOpen) return;
 
   view.open = song.key;
   row.classList.add('is-open');
   const panel = renderDetails(song);
   row.after(panel);
 
-  if (song.source === 'paracomms' && !song.description) {
-    try {
-      const full = await api.details(song.key);
-      if (full && view.open === song.key) {
-        Object.assign(song, { description: full.description });
-        panel.replaceWith(renderDetails(song));
-      }
-    } catch {
-      // The list data is enough to show; the description is a bonus.
-    }
-  }
+  // Next frame, so the browser sees the collapsed state before animating.
+  requestAnimationFrame(() => {
+    panel.classList.add('is-open');
+    setTimeout(() => panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 200);
+  });
+}
+
+function descriptionBlock(text) {
+  const body = el('p', { class: 'details-text', text });
+  const block = el('div', { class: 'details-notes' }, body);
+  requestAnimationFrame(() => {
+    if (body.scrollHeight <= body.clientHeight + 2) return;
+    const more = el('button', {
+      type: 'button',
+      class: 'text-button',
+      text: 'Show more',
+      onclick: (event) => {
+        event.stopPropagation();
+        const expanded = block.classList.toggle('is-expanded');
+        more.textContent = expanded ? 'Show less' : 'Show more';
+      },
+    });
+    block.append(more);
+  });
+  return block;
 }
 
 function renderDetails(song) {
@@ -236,43 +279,81 @@ function renderDetails(song) {
   ].filter(([, value]) => value !== '' && value != null);
 
   const installed = isInstalled(song);
-  const queued = isQueued(song.key);
+  const queueButton = el('button', {
+    type: 'button',
+    class: 'button button-primary',
+    text: isQueued(song.key) ? 'Remove from queue' : 'Add to queue',
+    onclick: () => {
+      toggleQueued(song);
+      queueButton.textContent = isQueued(song.key) ? 'Remove from queue' : 'Add to queue';
+    },
+  });
+
+  // The row thumbnail is already cached, so show it at once and let the
+  // full-size cover fade in over it.
+  const art = cover(song.thumb, { size: 'large' });
+  if (song.cover && song.cover !== song.thumb) {
+    const big = el('img', { src: song.cover, alt: '', decoding: 'async', draggable: 'false', class: 'cover-full' });
+    big.addEventListener('load', () => big.classList.add('is-loaded'), { once: true });
+    big.addEventListener('error', () => big.remove(), { once: true });
+    art.append(big);
+  }
+
+  const notes = el('div', { class: 'details-notes-slot' });
+  if (song.description) {
+    notes.append(descriptionBlock(song.description));
+  } else if (song.source === 'paracomms') {
+    fetchDescription(song).then((text) => {
+      if (text && notes.isConnected) {
+        notes.append(descriptionBlock(text));
+        notes.classList.add('is-filled');
+      }
+    });
+  }
 
   return el(
     'div',
-    { class: 'details' },
-    cover(song.cover, { size: 'large' }),
+    { class: 'details', onclick: (event) => event.stopPropagation() },
     el(
       'div',
-      { class: 'details-body' },
-      el('h3', { text: song.title }),
-      el('p', { class: 'details-artist', text: song.artist || 'Unknown artist' }),
-      el(
-        'dl',
-        { class: 'facts' },
-        facts.flatMap(([label, value]) => [el('dt', { text: label }), el('dd', { text: String(value) })])
-      ),
-      song.description ? el('p', { class: 'details-text', text: song.description }) : null,
+      { class: 'details-inner' },
       el(
         'div',
-        { class: 'details-actions' },
-        installed
-          ? el('span', { class: 'installed-mark', text: 'Already installed' })
-          : el('button', {
-              type: 'button',
-              class: 'button button-primary',
-              text: queued ? 'Remove from queue' : 'Add to queue',
-              onclick: (event) => {
-                toggleQueued(song);
-                event.target.textContent = isQueued(song.key) ? 'Remove from queue' : 'Add to queue';
-              },
-            }),
-        el('button', {
-          type: 'button',
-          class: 'button',
-          text: `Open on ${song.source === 'paradb' ? 'ParaDB' : 'Paracomms'}`,
-          onclick: () => api.openPage(song.page),
-        })
+        { class: 'details-card' },
+        art,
+        el(
+          'div',
+          { class: 'details-body' },
+          el(
+            'div',
+            { class: 'details-head' },
+            el(
+              'div',
+              { class: 'details-name' },
+              el('h3', { text: song.title }),
+              el('p', { class: 'details-artist', text: song.artist || 'Unknown artist' })
+            ),
+            el(
+              'div',
+              { class: 'details-actions' },
+              el('button', {
+                type: 'button',
+                class: 'button',
+                text: `Open on ${song.source === 'paradb' ? 'ParaDB' : 'Paracomms'}`,
+                onclick: () => api.openPage(song.page),
+              }),
+              installed ? el('span', { class: 'installed-mark', text: 'Already installed' }) : queueButton
+            )
+          ),
+          el(
+            'dl',
+            { class: 'facts' },
+            facts.map(([label, value]) =>
+              el('div', { class: 'fact' }, el('dt', { text: label }), el('dd', { text: String(value), title: String(value) }))
+            )
+          ),
+          notes
+        )
       )
     )
   );
